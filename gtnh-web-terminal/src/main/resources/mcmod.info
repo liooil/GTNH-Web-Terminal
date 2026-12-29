@@ -1,0 +1,21 @@
+{
+  "modListVersion": 2,
+  "modList": [{
+    "modid": "${modId}",
+    "name": "${modName}",
+    "description": "Server-side web terminal for a live GTNH factory. First slice: loaded GT5U basic machines and real chest transfers over a token-protected local HTTP API.",
+    "version": "${modVersion}",
+    "mcversion": "${minecraftVersion}",
+    "url": "https://github.com/liooil/gtidle-3d",
+    "updateUrl": "",
+    "authorList": ["liooil"],
+    "credits": "GTNH and GT5-Unofficial; built with the GTNH ExampleMod starter.",
+    "logoFile": "",
+    "screenshots": [],
+    "parent": "",
+    "requiredMods": [],
+    "dependencies": ["required-after:gregtech"],
+    "dependants": [],
+    "useDependencyInformation": true
+  }]
+}

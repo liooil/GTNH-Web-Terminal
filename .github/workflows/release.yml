@@ -1,0 +1,90 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - '.gitattributes'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          VERSION="$(tr -d ' \t\r\n' < gtnh-web-terminal/version.txt)"
+          if [ -z "$VERSION" ]; then echo "missing gtnh-web-terminal/version.txt" >&2; exit 1; fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building GTNH Web Terminal $VERSION"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build mod JAR
+        working-directory: gtnh-web-terminal
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew reobfJar --no-daemon --console=plain
+
+      - name: Collect release files and verify contents
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          SRC="gtnh-web-terminal/build/libs/gtnhwebterminal-${VERSION}.jar"
+          test -f "$SRC"
+          cp "$SRC" "release/gtnh-web-terminal-${VERSION}.jar"
+          ( cd release && sha256sum "gtnh-web-terminal-${VERSION}.jar" > "gtnh-web-terminal-${VERSION}.jar.sha256" )
+          cat release/*.sha256
+          unzip -p "release/gtnh-web-terminal-${VERSION}.jar" mcmod.info | grep -F "\"version\": \"${VERSION}\"" > /dev/null
+          if unzip -Z1 "release/gtnh-web-terminal-${VERSION}.jar" | grep -E '(^|/)(art|i18n)/|\.(png|jpg|jpeg|zip|lang|ogg)$'; then
+            echo "unexpected bundled third-party assets in release JAR" >&2
+            exit 1
+          fi
+          echo "release JAR verified"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: GTNH Web Terminal v${{ steps.version.outputs.value }}
+          target_commitish: ${{ github.sha }}
+          overwrite_files: true
+          make_latest: true
+          body: |
+            GTNH Web Terminal v${{ steps.version.outputs.value }}
+
+            Server-side Forge 1.7.10 mod JAR (GTNH 2.9.3 / Forge 10.13.4.1614). Put the JAR into the dedicated server `mods/` folder; Minecraft clients install nothing. The web UI is embedded in the JAR and is served on the configured HTTP port (default `127.0.0.1:8765`). No third-party textures or translations are bundled: they are read at runtime from the server's installed modpack, with self-drawn fallbacks.
+
+            - Commit: `${{ github.sha }}`
+            - Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            - Install and configuration: see `docs/release.md` in the repository.
+          files: |
+            release/gtnh-web-terminal-${{ steps.version.outputs.value }}.jar
+            release/gtnh-web-terminal-${{ steps.version.outputs.value }}.jar.sha256

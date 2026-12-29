@@ -1,0 +1,25 @@
+.bld-tools,.bld-coords,.bld-summary{display:flex;align-items:end;gap:9px;flex-wrap:wrap;min-width:0}
+.bld-tools label,.bld-coords label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+.bld-tools select,.bld-coords select{color:#ecf2f5;font-size:14px;max-width:none;padding:7px 10px;min-height:37px}
+.bld-tools label:nth-child(2),.bld-coords label:first-child{flex:1 1 130px}
+.bld-guide,.bld-note{font-size:13px;color:var(--muted)}.bld-guide{margin:10px 0}
+.bld-map,.bld-point{color:var(--accent)}.bld-point{font:600 14px var(--mono)}
+.bld-summary{align-items:center;justify-content:space-between;background:var(--well);border-radius:8px;padding:12px;margin-top:12px;overflow-wrap:anywhere}
+.bld-cost:not(:empty){margin:5px 0}.bld-bad{color:var(--gold)}
+.bld-fuel:not([hidden]){display:grid;gap:4px;margin:8px 0;padding:8px 10px;border-left:3px solid currentColor;background:var(--well);font-size:13px;line-height:1.5}
+.bld-fuel:not(.bld-bad){color:var(--accent)}.bld-detail{color:var(--muted);font-size:12px}
+.bld-risk:not([hidden]){display:flex;align-items:flex-start;gap:6px;cursor:pointer}.bld-risk input{flex:none;width:16px;height:16px;margin:2px 0}
+button.bld-remove.primary{background:var(--gold);color:var(--well)}button.bld-remove.primary:hover:enabled{background:#ffe1a7}
+@media(max-width:560px){.bld-tools button,.bld-check,.bld-submit{flex:1 auto}.bld-tools label,.bld-tools label:nth-child(2){flex:1 1 42%}}
+.bld-layout:not([hidden]),.fdy-ops{display:flex;flex-wrap:wrap;gap:10px}
+.bld-layout{margin-bottom:12px;font-size:12px;color:var(--muted)}
+.bld-layout>div{flex:1 1 218px;min-width:0}
+.bld-layout>div>div{display:grid;gap:3px;margin-top:5px}
+.bld-layout span{padding:4px 0;min-height:25px;text-align:center;background:var(--well);border-radius:4px}
+.bld-layout span:empty{opacity:.4}.bld-layout .bld-anchor{color:var(--accent);box-shadow:inset 0 0 0 1px currentColor}
+.fdy-manual{margin-top:10px}.fdy-manual[hidden]{display:none}
+.fdy-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
+.fdy-grid>div{display:grid;gap:4px;background:var(--well);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.fdy-grid strong{font:600 14px var(--mono);color:var(--accent)}.fdy-grid .fdy-tank{color:var(--gold)}
+.fdy-grid b,.fdy-grid small,.fdy-help{font-size:13px;color:var(--muted)}.fdy-ops button{flex:1 auto}
+.fdy-help{line-height:1.7;margin-top:10px}.fdy-help summary{cursor:pointer;color:var(--accent)}.fdy-help ol{padding-left:20px}

@@ -1,0 +1,67 @@
+#questAtlas {
+  width:min(1440px,96vw);height:min(950px,94dvh);max-width:96vw;max-height:94dvh;
+  padding:0;border:1px solid #49646d;border-radius:12px;box-sizing:border-box;
+  color:#e0ebe9;background:#132128;box-shadow:0 20px 90px #0009;
+  font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;
+}
+#questAtlas::backdrop{background:#030c11cf}
+#questAtlas[open]{display:flex;flex-direction:column}
+#questAtlas header,.qa-tools,#questAtlas footer{display:flex;align-items:center;gap:8px;padding:10px 14px}
+#questAtlas header{border-bottom:1px solid #354953;background:#1a3037}
+#questAtlas header strong{font-size:17px;white-space:nowrap}
+#questAtlas select{min-width:0;flex:1;max-width:530px}
+#questAtlas button,#questAtlas input,#questAtlas select{min-height:36px;font:inherit}
+#questAtlas [data-close],#questAtlas output{margin-left:auto}
+.qa-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,30%);min-height:0;flex:1}
+.qa-body section{display:flex;flex-direction:column;min-width:0;min-height:0}
+.qa-tools input{flex:1;min-width:0}
+.qa-tools button{min-width:36px}
+.qa-map{
+  position:relative;flex:1;overflow:hidden;touch-action:none;user-select:none;cursor:grab;
+  background:radial-gradient(circle,#263e47 1px,transparent 1.3px) 0 0/18px 18px,#0b171e;
+}
+.qa-map:active{cursor:grabbing}
+.qa-plane{position:absolute;inset:0;transform-origin:0 0}
+.qa-plane svg{position:absolute;width:1px;height:1px;overflow:visible;pointer-events:none}
+.qa-plane path{stroke:#728c96;fill:none;stroke-width:1.6}
+.qa-plane .IMPLICIT,.qa-plane .HIDDEN{stroke-dasharray:3 3;opacity:.65}
+#questAtlas [data-status]{--tone:#8da4b1}
+#questAtlas [data-status=active],#questAtlas footer span:first-child{--tone:#69c7fc}
+#questAtlas [data-status=ready],#questAtlas footer span:nth-child(2){--tone:#ffc55b}
+#questAtlas :is([data-status=complete],[data-status=claimed],[data-status=cooldown]),#questAtlas footer span:last-of-type{--tone:#61d5a9}
+#questAtlas .qa-node{
+  position:absolute;display:grid;place-items:center;padding:2px;min-height:0;min-width:0;line-height:1;
+  box-sizing:border-box;color:var(--tone);border:1.6px solid var(--tone);border-radius:22%;
+  background:#1e333c;box-shadow:0 2px 3px #0008;overflow:hidden;
+}
+#questAtlas .qa-node img{width:100%;height:100%;position:absolute;inset:0;padding:9%;box-sizing:border-box;object-fit:contain;image-rendering:pixelated}
+#questAtlas .qa-node[data-status=locked] img{filter:grayscale(.8);opacity:.7}
+#questAtlas .qa-node[data-status=ready]{background:#584020;box-shadow:0 0 9px #ffc55b80}
+#questAtlas .qa-node:is([aria-current],:hover,:focus-visible){outline:2px solid #fff;outline-offset:2px;z-index:1}
+#questAtlas footer{font-size:12px;color:#b0c4cb}
+#questAtlas footer span::before{content:"";display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:50%;background:var(--tone)}
+#questAtlas aside{overflow:auto;overscroll-behavior:contain;min-width:0;border-left:1px solid #354953;padding:16px;background:#192a32;overflow-wrap:anywhere}
+#questAtlas h2{font-size:19px;margin:10px 0}
+#questAtlas h3{font-size:14px;margin:18px 0 8px;color:#92dacc}
+#questAtlas :is(aside,.qa-chapter) p{white-space:pre-wrap;color:#c6d7de}
+#questAtlas .qa-chapter{margin:0;max-height:22dvh;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:0 14px;background:#182c34}
+#questAtlas summary{cursor:pointer;color:#92dacc;padding:7px 0;font-weight:600}
+#questAtlas .qa-original{border-block:1px solid #354953;margin:6px 0}
+#questAtlas .qa-original[open]{padding-bottom:8px}
+#questAtlas .qa-original p{margin:6px 0 0}
+#questAtlas .qa-fallback{display:block;color:#ffd28c}
+#questAtlas aside button{margin:3px 5px 3px 0;max-width:100%;white-space:normal}
+#questAtlas .qa-tag{color:var(--tone);border:1px solid;padding:3px 8px;border-radius:12px;font-size:12px}
+.qa-line{padding:9px 0;border-top:1px solid #354953}
+.qa-line label{display:flex;align-items:center;gap:8px;cursor:pointer}
+#questAtlas .qa-line input{width:16px;flex-shrink:0}
+#questAtlas [role=status]:not(:empty){padding:7px 12px;color:#ffd28c;background:#322b23}
+@media(max-width:760px){
+  #questAtlas{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border:none;border-radius:0}
+  .qa-body{grid-template-columns:100%;grid-template-rows:55% 45%}
+  #questAtlas header,.qa-tools,#questAtlas footer{padding:7px;gap:5px}
+  #questAtlas header strong{font-size:14px}
+  #questAtlas aside{border-top:1px solid #49646d;border-left:none;padding:12px}
+  #questAtlas button{padding-inline:8px}
+  #questAtlas .qa-tools input{width:50px}
+}

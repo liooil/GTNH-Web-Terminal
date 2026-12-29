@@ -1,0 +1,24 @@
+#workAnimals{font-size:13px;line-height:1.55;overflow-wrap:anywhere;color:#d3e2de;min-width:0}
+#workAnimals .pasture-msg{border-left:3px solid #93cd7e;background:#20352e;padding:8px 10px;margin:4px 0 9px;color:#d3efbc}
+#workAnimals .pasture-tabs{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+#workAnimals small{margin-left:auto;color:#a0b9b0}
+#workAnimals article{border:1px solid #37524e;border-radius:7px;background:#102322;padding:10px;margin-top:8px}
+#workAnimals h4{font-size:15px;color:#ceeaa9;margin:0 0 6px}
+#workAnimals p{color:#aec3bd;margin:5px 0 8px}
+#workAnimals section{border-top:1px solid #344946;margin-top:9px;padding:9px 0 0}
+#workAnimals label{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#workAnimals select{min-width:0;flex:1 1 8rem;max-width:100%;text-overflow:ellipsis}
+#workAnimals progress{flex:1;max-width:100%;accent-color:#e7b860}
+#workAnimals button{min-height:36px;margin:3px 4px 3px 0;font-size:13px}
+#workAnimals button[aria-pressed=true],#workAnimals [data-op=capture]{background:#18453b;border-color:#54af8c;color:#b6eed0}
+#workAnimals [data-op=butcher],#workAnimals [data-op=strike],#workAnimals [data-op=dismantle]{color:#ffc195;border-color:#8e553a}
+@media(max-width:540px){#workAnimals button,#workAnimals select{min-height:40px}#workAnimals article{padding:8px}}
+
+#workAnimals .pen-map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:10px 0}
+#workAnimals .pen-map span{display:grid;place-items:center;text-align:center;font-size:12px;line-height:1.3;min-height:42px;color:#e8ece3;border:1px solid #52716b;border-radius:4px;background:#30523f}
+#workAnimals .pen-map .PIG{background:#604344}
+#workAnimals .pen-map .CHICKEN{background:#604f28}
+#workAnimals .pen-map .SHEEP{background:#3a5363}
+#workAnimals .pen-map .isolated{border:1px dashed #eeb78b;background:#332e32}
+#workAnimals .pen-map .vacant{background:#162d29;color:#88a89d;border-style:dashed}
+#workAnimals .slot-icon{width:22px;height:22px;image-rendering:pixelated}

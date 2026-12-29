@@ -1,0 +1,50 @@
+// Requires isolated preview fixtures (WebTester, chest with logs). No item moves.
+'use strict';
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright-core');
+const path = require('node:path');
+const base = process.env.GTW_URL || 'http://127.0.0.1:8766/';
+(async()=>{
+  const browser = await chromium.launch({channel:'msedge',headless:true});
+  try {
+    const p = await browser.newPage({viewport:{width:1280,height:900}});
+    const errors = [], actions = [];
+    p.on('pageerror',e=>errors.push(e.message));
+    p.on('request',r=>{if(r.url().endsWith('/actions')) actions.push(r.url());});
+    await p.goto(base);
+    await p.fill('#playerName','WebTester'); await p.click('#offlineForm button');
+    await p.waitForSelector('#bpMain button');
+    const readBag = async()=> (await (await p.request.get(base+'api/v1/player/inventory')).json()).inventory;
+    const before = await readBag();
+    const pick = before.slots[0];
+    assert.equal(pick.durability.max - pick.durability.remaining,137);
+    assert.ok(pick.enchants.includes('效率 II'));
+    const lookup = data => p.request.post(base+'api/v1/recipes',{data});
+    const q = {from:'player',fromSlot:0,expectedFrom:pick.stamp,uses:false};
+    assert.equal((await lookup({...q,expectedFrom:'empty'})).status(),409);
+    assert.equal((await lookup({...q,offset:-1})).status(),400);
+    const tool = (await (await lookup(q)).json()).result;
+    assert.ok(tool.recipes.some(r => r.outputs.some(s => s.item === pick.item && s.meta === 0)), "worn pickaxe should find its pristine source");
+    console.log('Pickaxe sources:',tool.recipes.length);
+    const cell = p.locator('[data-slot="0"]'); await cell.hover();
+    await p.waitForSelector('#itemTip:not([hidden])'); assert.match(await p.innerText('#itemTip'), /效率 II/);
+    await p.keyboard.press('r'); await p.waitForSelector('#pageNo:not(:empty)');
+    assert.match(await p.innerText('#facts'),/1,424/); await p.keyboard.press('Escape');
+    await p.click('.container .inspect-row'); await p.waitForSelector('.recipe[data-kind=macerator]');
+    const row = await p.innerText('.recipe[data-kind=macerator]'); console.log(row);
+    for (const text of ["木末","×6","80%","2 EU/t","400 ticks"]) assert.ok(row.includes(text),text);
+    assert.ok(await p.locator('.recipe[data-kind=macerator] .tinted').count());
+    await p.screenshot({path:path.resolve(__dirname,'../../docs/assets/gtnh-web-terminal-recipes.png')});
+    await p.click('#nextPage'); await p.waitForSelector('#pageNo:has-text("第 2 页")');
+    await p.click('#prevPage'); await p.waitForSelector('#pageNo:has-text("第 1 页")');
+    await p.setViewportSize({width:360,height:780});
+    assert.ok(await p.locator('#itemDialog, #recipeBody, .formula').evaluateAll(els=>els.every(e=>e.scrollWidth<=e.clientWidth+1)));
+    await p.click('#closeItem'); await p.click('[data-slot="12"]'); await p.click('#inspectItem');
+    await p.waitForSelector('.recipe[data-kind=smelting]'); await p.keyboard.press('u');
+    await p.waitForSelector('#uses[aria-pressed=true]'); await p.waitForSelector('.recipe');
+    await p.click('#closeItem'); await p.click('#bpClear'); await p.click('#bpArmor [data-inspect]');
+    await p.waitForSelector('#itemDialog[open]'); assert.match(await p.innerText('#facts'),/皮革/);
+    assert.deepEqual((await readBag()).slots,before.slots);assert.deepEqual(errors,[]);assert.deepEqual(actions,[]);
+    console.log('PASS tooltip, R/U, paging, recipe outputs and tint, mobile, armor, stale request, read-only');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});
