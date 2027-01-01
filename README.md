@@ -16,7 +16,7 @@
 
 ## 快速安装
 
-以下步骤适用于v0.2 专服包。
+以下步骤适用于 v0.2 专服包。
 
 1. 从 [Releases](https://github.com/liooil/GTNH-Web-Terminal/releases) 下载 `gtnh-web-terminal-0.2.jar` 与 `.sha256`，按 [docs/release.md](docs/release.md#选对文件) 校验。
 2. 放入 GTNH 2.9.3 **专用服务器**的 `mods/`（可改名为 `gtnh-web-terminal.jar`；`-dev.jar` 是开发包不要装）。先停服做完整备份，再按原方式启动整合包。

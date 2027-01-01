@@ -8,12 +8,16 @@
 
 从 [GitHub Releases](https://github.com/liooil/GTNH-Web-Terminal/releases) 下载对应版本的 `gtnh-web-terminal-<版本>.jar` 及其 `.jar.sha256`。也可以按[从源码构建与发布](#从源码构建与发布)自行构建 `gtnh-web-terminal/build/libs/gtnhwebterminal-<版本>.jar`；同目录的 `-dev.jar` 是开发包，不要装。部署时可以改名为 `gtnh-web-terminal.jar`，改名不改变哈希。
 
-| 当前发布（GitHub Release v0.2） | 核对值 |
+| 当前发布（[GitHub Release v0.2](https://github.com/liooil/GTNH-Web-Terminal/releases/tag/v0.2)） | 核对值 |
 | --- | --- |
 | 发布附件 | `gtnh-web-terminal-0.2.jar`（仓库内 `gtnh-web-terminal/build/libs/gtnhwebterminal-0.2.jar`） |
 | 模组 ID / 内部版本 | `gtnhwebterminal` / `0.2` |
-| SHA-256 | 以本次 Release 随附的 `.sha256` 为准 |
+| SHA-256 | `51c8984fd6b536cdd5479b49574d2513ba7cb65972ef6cb97f2c1ea991333d05` |
 
+
+| 大小 / ZIP 条目 | 652,981 字节 / 180 项 |
+
+[发布构建](https://github.com/liooil/GTNH-Web-Terminal/actions/runs/53092959872)已通过。已下载核对内部版本、附件摘要和包内资源，未在实服部署 v0.2。
 
 ### 先验包
 
