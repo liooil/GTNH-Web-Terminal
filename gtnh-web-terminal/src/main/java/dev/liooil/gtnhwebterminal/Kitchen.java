@@ -25,6 +25,9 @@ final class Kitchen {
 
     // Main-thread single-use confirmations. Expiry/eviction only requires a fresh preview.
     private static final java.util.LinkedHashMap<String,String> previews = new java.util.LinkedHashMap<>();
+
+    static void clearPreviews() { previews.clear(); }
+
     static String offer(String fingerprint) {
         if (previews.size() >= 512) previews.remove(previews.keySet().iterator().next());
         String nonce = UUID.randomUUID().toString();

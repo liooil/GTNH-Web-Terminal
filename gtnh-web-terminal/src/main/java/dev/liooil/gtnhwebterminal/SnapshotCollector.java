@@ -63,10 +63,6 @@ public final class SnapshotCollector {
         WorldServer world = server.worldServers[0];
         root.addProperty("progression", Config.allowProgression);
         PlotClaims.describe(world, owner, root);
-        if (owner != null) {
-            root.addProperty("guidePref", GuidePreferences.read(world, owner));
-            if (Config.allowProgression) root.add("homestead", RanchService.summary(world, owner));
-        }
         PlatformSite.snapshot(world, root);
         for (com.google.gson.JsonElement entry : root.getAsJsonArray("platforms")) {
             JsonObject platform = entry.getAsJsonObject();

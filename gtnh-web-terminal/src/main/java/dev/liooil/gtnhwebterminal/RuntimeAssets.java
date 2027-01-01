@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
 
-/** Dedicated-server startup only. Nothing is written to the inputs or the global game registries. */
+/** Once per logical server, using only this instance's optional client paths. Nothing is written to the inputs or the global game registries. */
 final class RuntimeAssets {
     private RuntimeAssets() {}
 
@@ -56,9 +56,25 @@ final class RuntimeAssets {
         }
     }
 
-    private static Path[] candidates(String option, String... layouts) {
+    private static String launcher(File game) {
+        String configured = option("launcherRoot");
+        if (!configured.isEmpty() || game == null) return configured;
+        try {
+            Path dir = AssetIndex.local(game.getPath());
+            Path parent = dir.getParent();
+            if (parent == null) return "";
+            Path instances = parent.getParent();
+            if ((dir.endsWith(".minecraft") || dir.endsWith("minecraft")) && instances != null
+                && instances.endsWith("instances") && instances.getParent() != null)
+                return instances.getParent().toString();
+            if (Files.isDirectory(dir.resolve("versions")) || Files.isDirectory(dir.resolve("assets")))
+                return dir.toString();
+        } catch (IOException | RuntimeException ignored) {}
+        return "";
+    }
+
+    private static Path[] candidates(String launcher, String option, String... layouts) {
         String direct = option(option);
-        String launcher = option("launcherRoot");
         if (direct.isEmpty() && launcher.isEmpty()) return new Path[0];
         if (!direct.isEmpty()) layouts = new String[] { direct };
         java.util.List<Path> result = new java.util.ArrayList<>();
@@ -71,27 +87,34 @@ final class RuntimeAssets {
     }
 
     static MinecraftObjects configure(AssetIndex index, Iterable<Path> mods) {
+        return configure(index, mods, null);
+    }
+
+    static MinecraftObjects configure(AssetIndex index, Iterable<Path> mods, File game) {
+        String launcher = launcher(game);
+        String clientDir = option("clientDir");
+        if (clientDir.isEmpty() && game != null) clientDir = game.getPath();
         boolean override = "override".equalsIgnoreCase(option("packMode"));
         if (!override) packs(index, false);
         boolean client = false;
-        for (Path file : candidates("minecraftClientJar", "libraries/com/mojang/minecraft/1.7.10/minecraft-1.7.10-client.jar",
+        for (Path file : candidates(launcher, "minecraftClientJar", "libraries/com/mojang/minecraft/1.7.10/minecraft-1.7.10-client.jar",
             "versions/1.7.10/1.7.10.jar", ".minecraft/versions/1.7.10/1.7.10.jar")) {
             if (index.add(file, AssetIndex.Kind.CLIENT, "1")) { client = true; break; }
         }
-        if (!client && (!option("minecraftClientJar").isEmpty() || !option("launcherRoot").isEmpty())) index.skipped++;
+        if (!client && (!option("minecraftClientJar").isEmpty() || !launcher.isEmpty())) index.skipped++;
         for (Path file : mods) index.add(file, AssetIndex.Kind.MOD, "2");
         if (override) packs(index, true);
-        if (!option("clientDir").isEmpty()) {
+        if (!clientDir.isEmpty()) {
             try {
-                Path tx = AssetIndex.child(AssetIndex.local(option("clientDir")), "config/txloader");
+                Path tx = AssetIndex.child(AssetIndex.local(clientDir), "config/txloader");
                 index.add(tx, AssetIndex.Kind.TX, "3");
             } catch (IOException | RuntimeException ignored) { index.skipped++; }
         }
-        for (Path root : candidates("minecraftAssets", "assets", ".minecraft/assets")) {
+        for (Path root : candidates(launcher, "minecraftAssets", "assets", ".minecraft/assets")) {
             try { return new MinecraftObjects(root); }
             catch (IOException | RuntimeException ignored) { index.skipped++; }
         }
-        if (!option("minecraftAssets").isEmpty() || !option("launcherRoot").isEmpty()) index.skipped++;
+        if (!option("minecraftAssets").isEmpty() || !launcher.isEmpty()) index.skipped++;
         return null;
     }
 
@@ -101,18 +124,19 @@ final class RuntimeAssets {
         catch (IOException | RuntimeException unavailable) { return null; }
     }
 
-    static void start() {
+    static void start(File game) {
+        long started = System.nanoTime();
         AssetIndex index = new AssetIndex();
         try {
             Set<Path> mods = activeMods(index);
-            MinecraftObjects objects = configure(index, mods);
+            MinecraftObjects objects = configure(index, mods, game);
             GtnhI18n.install(new AssetLanguages().load(index, Config.webLocale, objects));
-            MiningSounds.install(sounds(objects));
+            MiningSounds.install(game == null ? sounds(objects) : objects);
             int mib = 16;
             try { mib = Integer.parseInt(option("textureCacheMiB")); } catch (NumberFormatException ignored) {}
             GtnhArtwork.install(new TextureStore(index, mib));
-            GtnhWebTerminal.LOG.info("Local sources: {} mods, {} textures, {} labels, {} conflicts, {} skipped",
-                mods.size(), index.textures.size(), GtnhI18n.size(), index.conflicts, index.skipped);
+            GtnhWebTerminal.LOG.info("Local sources: {} mods, {} textures, {} labels, {} conflicts, {} skipped in {} ms",
+                mods.size(), index.textures.size(), GtnhI18n.size(), index.conflicts, index.skipped, (System.nanoTime() - started) / 1_000_000L);
         } catch (RuntimeException | LinkageError failure) {
             index.close();
             stop();

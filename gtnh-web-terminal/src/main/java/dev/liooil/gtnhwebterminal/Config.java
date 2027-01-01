@@ -40,7 +40,7 @@ public final class Config {
             "enabled",
             Configuration.CATEGORY_GENERAL,
             enabled,
-            "Start the Web Terminal HTTP service on a dedicated server.");
+            "Start the Web Terminal HTTP service on a dedicated or integrated server.");
         bindAddress = configuration.getString(
             "bindAddress",
             Configuration.CATEGORY_GENERAL,

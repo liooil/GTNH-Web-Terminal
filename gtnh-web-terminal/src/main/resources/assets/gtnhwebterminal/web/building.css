@@ -21,5 +21,4 @@ button.bld-remove.primary{background:var(--gold);color:var(--well)}button.bld-re
 .fdy-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
 .fdy-grid>div{display:grid;gap:4px;background:var(--well);border-radius:8px;padding:10px;overflow-wrap:anywhere}
 .fdy-grid strong{font:600 14px var(--mono);color:var(--accent)}.fdy-grid .fdy-tank{color:var(--gold)}
-.fdy-grid b,.fdy-grid small,.fdy-help{font-size:13px;color:var(--muted)}.fdy-ops button{flex:1 auto}
-.fdy-help{line-height:1.7;margin-top:10px}.fdy-help summary{cursor:pointer;color:var(--accent)}.fdy-help ol{padding-left:20px}
+.fdy-grid b,.fdy-grid small{font-size:13px;color:var(--muted)}.fdy-ops button{flex:1 auto}

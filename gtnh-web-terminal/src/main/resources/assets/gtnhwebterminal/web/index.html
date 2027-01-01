@@ -19,7 +19,7 @@
   <script defer src="/building.js"></script>
   <script defer src="/foundry.js"></script>
   <script defer src="/furnace.js"></script>
-  <script defer src="/guide.js"></script>
+  <script defer src="/chat.js"></script>
   <script defer src="/terminal.js"></script>
   <script defer src="/items.js"></script>
 </head>
@@ -30,10 +30,11 @@
     <span id="connection" role="status">连接中</span><b id="whoName"></b><span id="whoBadges"></span><button id="logout">退出</button>
   </div>
 </div></header>
+<div id="gameStatus" class="shell" role="status" hidden></div>
 <main class="shell">
   <section id="gate" class="panel" hidden>
     <div class="emblem"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M7 6V4h2V2h6v2h2v2M5 6h14v2h2v13H3V8h2zM7 21v-8h10v8M7 9h10M10 16h4"/></svg></div><p class="eyebrow">GT NEW HORIZONS &nbsp; / &nbsp; 2.9.3</p>
-    <h1>连接你的背包</h1><p>在网页上经营工坊、种植和冒险，与你的游戏共用背包和存档。首次进入，点「下一步」建档选地。导览只带路，操作由你确认。</p>
+    <h1>连接你的背包</h1><p>网页与游戏共用背包和存档。</p>
     <div id="authModeArea" class="login-box">
       <div id="authLoading" class="small-muted">正在读取服务端登录方式…</div>
       <div id="offlineBox" hidden>
@@ -57,36 +58,48 @@
       <div id="onlineNotConfigured" hidden>
         <p><strong>online-mode：还缺少 Microsoft 登录配置</strong></p>
         <p class="small-muted">服主需要在 <code>config/gtnhwebterminal.cfg</code> 填入 <code>microsoftClientId</code>，并在 Microsoft Entra 应用里开启公共客户端设备码流程；应用还需要获准访问 Minecraft Services。</p>
+        <p class="small-muted">单机集成服默认也使用在线认证。请在房主实例配置后重启客户端，使用与游戏相同的 Microsoft 账号登录。</p>
       </div>
     </div>
     <p id="authError" role="alert"></p>
   </section>
   <dialog id="questAtlas" aria-label="任务地图"></dialog>
   <div id="app" hidden>
-    <nav class="row"><h1>工厂控制台</h1><span id="factoryStats"></span><span id="revision"></span>
+    <div class="row" id="consoleBar"><h1>工厂控制台</h1><span id="factoryStats"></span><span id="revision" title="已同步的工厂快照版本"></span>
       <label class="auto"><input id="auto" type="checkbox" checked> 自动同步</label>
       <button id="refresh" aria-label="立即刷新" title="立即刷新"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg></button>
-      <button id="openTools" aria-controls="map" aria-expanded="true">放大工具</button>
-      <button id="openMap" aria-expanded="true" aria-controls="dock" aria-keyshortcuts="F">放大工厂</button>
-    </nav>
+    </div>
     <div id="warning" role="alert" hidden></div>
+    <nav id="workTabs" aria-label="功能页面">
+      <button data-work="Factory" aria-controls="map" aria-keyshortcuts="F">工厂视图</button>
+      <button data-work="Inspect" aria-controls="dock" title="查看机器、熔炉与箱子">检查器</button>
+      <button data-work="Logistics" aria-controls="dock" aria-keyshortcuts="B">背包</button>
+      <button data-work="Mining" aria-controls="dock">手动采集</button>
+      <button data-work="Hunt" aria-controls="dock">冒险</button>
+      <button data-work="Garden" aria-controls="dock">野采 · <span>农园与厨房</span></button>
+      <button data-work="Animals" aria-controls="dock">牧场与狩猎</button>
+      <button data-work="Craft" aria-controls="dock">合成中心</button>
+      <button data-work="Building" aria-controls="dock">蓝图</button>
+      <button data-work="Foundry" aria-controls="dock">冶炼浇铸</button>
+      <button data-work="Platform" aria-controls="dock">区块</button>
+      <button data-work="Quests" aria-haspopup="dialog" aria-controls="questAtlas" aria-keyshortcuts="&#96; Shift+&#96;" title="打开或关闭任务地图（~）">任务地图 <kbd>~</kbd></button>
+    </nav>
     <div id="studio">
       <div id="map">
         <section id="factory3d" class="factory3d">
           <div class="view3d-top">
             <div class="view3d-title">
-              <h2>工厂视图</h2>
               <select id="dimension3d" aria-label="工厂维度" hidden></select>
             </div>
             <div class="view3d-tools" role="group" aria-label="显示图层">
               <button id="names3d" aria-pressed="true">名称</button>
               <button id="ids3d" aria-pressed="false">ID</button>
-              <button id="roof3d" aria-pressed="false" title="玻璃顶棚，选址时自动隐藏">顶棚</button>
+              <button id="roof3d" aria-pressed="false" aria-label="玻璃顶棚，选址时自动隐藏">顶棚</button>
               <button id="mini3d" aria-pressed="true" aria-controls="minimap3d">小地图</button>
             </div>
           </div>
           <div id="stage3d" class="view3d-stage">
-            <canvas id="factory3d-canvas" tabindex="0" title="方向键平移，Home 居中，+ / − 缩放" aria-describedby="view3d-meta" aria-label="GTNH 工厂 3D 视图"></canvas>
+            <canvas id="factory3d-canvas" tabindex="0" aria-describedby="view3d-meta" aria-label="GTNH 工厂 3D 视图"></canvas>
             <canvas id="minimap3d" class="gt3d-minimap" width="170" height="170" aria-label="工厂小地图，点击定位"></canvas>
             <div id="view3d-labels" class="view3d-labels"></div>
             <div id="view3d-empty" class="view3d-empty">正在加载 3D 渲染器…</div>
@@ -106,50 +119,26 @@
             </div>
             <div class="zoom-tools" role="group" aria-label="相机">
               <button id="zoomOut3d" aria-label="缩小 3D 视图">−</button>
-              <button id="zoom3d" aria-label="恢复 100% 缩放" title="恢复 100% 缩放">100%</button>
+              <button id="zoom3d" aria-label="恢复 100% 缩放">100%</button>
               <button id="zoomIn3d" aria-label="放大 3D 视图">＋</button>
-              <button id="recenter3d" title="居中并适应画布">居中</button>
+              <button id="recenter3d" aria-label="居中并适应画布">居中</button>
             </div>
           </div>
         </section>
+        <section class="panel" id="transferPanel" aria-label="物品转移" hidden>
+          <p id="transferHint" class="hint"></p>
+          <label>来源<select id="transferFrom"></select></label>
+          <label>物品<select id="transferSlot"></select></label>
+          <label>目标<select id="transferTo"></select></label>
+          <div class="row"><input id="transferCount" type="number" min="1" step="1" placeholder="整组" aria-label="转移数量，留空整组"><button class="primary" id="sendStack">转移物品</button></div>
+        </section>
       </div>
       <section id="dock" aria-label="工坊与检查器">
-        <div id="workTabs" role="group" aria-label="工坊操作">
-          <button data-work="Inspect" title="查看机器、熔炉与箱子">检查器</button>
-          <button data-work="Logistics" aria-keyshortcuts="B">背包</button>
-          <button data-work="Mining">手动采集</button>
-          <button data-work="Hunt">冒险</button>
-          <button data-work="Garden">野采 · 农园与厨房</button>
-          <button data-work="Animals">牧场与狩猎</button>
-          <button data-work="Craft">合成中心</button>
-          <button data-work="Building">蓝图</button>
-          <button data-work="Foundry">冶炼浇铸</button>
-          <button data-work="Platform">区块</button>
-          <button data-work="Quests" aria-haspopup="dialog">任务地图</button>
-        </div>
         <div id="dockBody" tabindex="0" aria-label="当前操作面板">
-          <section id="fieldGuide" aria-label="工坊导览" hidden>
-            <div class="guideBar">
-              <button type="button" data-page="next" aria-controls="guideBody">下一步</button>
-              <button type="button" data-page="book" aria-controls="guideBody">查物品</button>
-              <button type="button" data-page="help" aria-controls="guideBody">手册</button>
-              <button type="button" id="guideFold">收起</button>
-            </div>
-            <div id="guideIssue" role="status" hidden></div>
-            <div id="guideBody" hidden>
-              <div class="guideBar" id="guideLanes" role="group" aria-label="我想做什么">
-                <button data-lane="home">建工坊</button><button data-lane="food">找吃的</button><button data-lane="wild">去冒险</button>
-              </div>
-              <div class="guideBar" id="guideFilter" hidden>
-                <input type="search" id="guideQuery" placeholder="搜名称或物品 ID" maxlength="80" aria-label="搜索物品">
-                <button type="button" id="guideClear">全部</button>
-              </div>
-              <div id="guideResults"></div>
-            </div>
-          </section>
           <section id="startPanel" class="panel" hidden>
-            <div class="row"><h2 id="startTitle">我的工坊</h2><span id="plotBadge"></span></div>
-            <p id="startTip"></p><div id="plotControls" hidden>
+            <div id="plotControls" hidden>
+              <div class="row"><h2 id="startTitle">我的工坊</h2><span id="plotBadge" hidden></span></div>
+              <p id="startTip"></p>
               <div id="plotRows"></div>
               <label id="plotChoice">主世界候选区块 <select id="plotLocation"></select></label>
               <p class="small-muted" id="plotInfo"></p>
@@ -193,14 +182,6 @@
             </div>
           </details>
           <div class="workspace" hidden>
-            <div class="panel" id="transferPanel" hidden>
-              <h2>物品转移</h2>
-              <p id="transferHint" class="hint"></p>
-              <label>来源<select id="transferFrom"></select></label>
-              <label>物品<select id="transferSlot"></select></label>
-              <label>目标<select id="transferTo"></select></label>
-              <div class="row"><input id="transferCount" type="number" min="1" step="1" placeholder="整组" aria-label="转移数量，留空整组"><button class="primary" id="sendStack">转移物品</button></div>
-            </div>
             <section id="backpack" class="panel">
               <div class="heading"><h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M7 6V4h2V2h6v2h2v2M5 6h14v2h2v13H3V8h2zM7 21v-8h10v8M7 9h10M10 16h4"/></svg> 玩家背包</h2><label class="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M16 16l6 6M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input id="filter" type="search" placeholder="查找物品或 ID" aria-label="高亮匹配的物品"></label></div>
               <div id="bpMeta">正在读取玩家背包…</div>
@@ -209,7 +190,7 @@
                 <div id="bpMain" class="grid" aria-label="主背包"></div>
                 <div class="legend">快捷栏 <span>金框为手持槽</span></div>
                 <div id="bpHotbar" class="grid"></div>
-                <div class="gear"><div class="legend">装备 <span id="gearHint">详情</span></div><div id="bpArmor"></div>
+                <div class="gear"><div class="legend">装备 <span id="gearHint"></span></div><div id="bpArmor"></div>
                   <div id="extraTitle" class="legend">扩展槽</div><div id="extra"></div></div>
                 <div class="operations">
                   <div class="row"><div id="bpSelected"></div><button id="targetItem" hidden>选择转移目标</button><button id="inspectItem" hidden>详情与配方</button><button id="bpClear" title="取消选择 (Esc)">取消选择</button></div>
@@ -230,21 +211,26 @@
         </div>
       </section>
     </div>
+    <section id="chat" aria-label="服务器聊天">
+      <button id="chatToggle" aria-keyshortcuts="/" title="按 / 输入命令" aria-expanded="false" aria-controls="chatPanel">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 4h16v12H9l-5 4zM8 9h8m-8 3h5"/></svg>
+        聊天 <kbd>/</kbd><span id="chatUnread" hidden></span><span id="chatLatest"></span><span id="chatLink" role="status"></span>
+      </button>
+      <div id="chatPanel" class="panel" hidden>
+        <div class="row"><h2>服务器聊天</h2><span id="chatMode"></span><button id="chatClose">关闭聊天</button></div>
+        <div id="chatLog" role="log" tabindex="0" aria-label="聊天记录" aria-live="polite"></div>
+        <form id="chatForm" autocomplete="off">
+          <div id="chatOptions" role="listbox" aria-label="命令补全" hidden></div>
+          <input id="chatInput" role="combobox" aria-label="聊天消息或命令" aria-autocomplete="list" aria-controls="chatOptions" aria-expanded="false"
+            autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="发送消息或输入 / 命令">
+          <button id="chatSend" class="primary" type="submit">发送</button>
+        </form>
+        <div class="row"><span id="chatHint" role="status"></span><span id="chatCount">0 / 100</span></div>
+      </div>
+    </section>
   </div>
 </main>
 <div id="itemTip" role="tooltip" hidden></div>
-<dialog id="itemDialog" aria-labelledby="itemTitle">
-  <div class="sheet-head">
-    <div class="row"><span class="eyebrow">GTNH　/　物品手册</span><button id="closeItem" aria-label="关闭物品手册">关闭 ×</button></div>
-    <div id="facts"></div>
-    <div id="directions" class="row">
-      <button id="sources" aria-pressed="false">怎么做 <kbd>R</kbd></button>
-      <button id="uses" aria-pressed="false">有什么用 <kbd>U</kbd></button>
-    </div>
-  </div>
-  <div id="recipeBody" aria-live="polite"></div>
-  <div class="pager row"><span id="pageNo"></span><button id="prevPage">上一页</button><button id="nextPage">下一页</button></div>
-</dialog>
 <div id="toasts" role="status"></div>
 </body>
 </html>

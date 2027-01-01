@@ -47,6 +47,49 @@ final class WorkshopCheck {
     static int amount(Item item){
         return Arrays.stream(h.inventory.mainInventory).filter(s->s!=null&&s.getItem()==item).mapToInt(s->s.stackSize).sum();
     }
+    static void batches()throws Exception{
+        var slots=h.inventory.mainInventory;
+        Item log=materials.get('L'),plank=materials.get('p');
+        String key="minecraft:planks@0";
+        // GT can halve hand-crafted plank yields. Use the live recipe in both cases.
+        for(int perRun:new int[]{2,4}){
+            var recipe=row(new ItemStack(plank,perRun),"L");
+            for(int runs:new int[]{2,5,64}){
+                Arrays.fill(slots,null);
+                slots[0]=new ItemStack(log,64);
+                var plan=make(key,false,runs,false);
+                assert plan.get("runs").getAsInt()==runs && plan.get("perRun").getAsInt()==perRun;
+                assert plan.getAsJsonObject("output").get("count").getAsInt()==runs*perRun;
+                var steps=plan.getAsJsonArray("steps");
+                assert steps.size()==1 && steps.get(0).getAsJsonObject().get("times").getAsInt()==runs;
+                assert amount(log)==64 && amount(plank)==0;
+                var done=make(key,false,runs,true);
+                assert done.get("output").equals(plan.get("output"));
+                assert amount(log)==64-runs && amount(plank)==runs*perRun;
+            }
+            if(perRun==2)rows.remove(recipe);
+        }
+        Arrays.fill(slots,null);
+        slots[0]=new ItemStack(log,2);
+        var shortPlan=make(key,false,5,false);
+        assert !shortPlan.get("ready").getAsBoolean();
+        assert shortPlan.getAsJsonArray("missing").get(0).getAsJsonObject().get("count").getAsInt()==3;
+        try{make(key,false,5,true);throw new AssertionError("partial batch");}
+        catch(ActionProblem e){assert e.status==409 && amount(log)==2 && amount(plank)==0;}
+
+        // Six intermediates plus the root per run exceed 384 steps. Many incomplete
+        // alternatives for the smaller grid exhaust the shared 2048-attempt budget.
+        materials.put('P',line("fixture:part",1,"W").getItem());
+        line("fixture:deep",1,"PPP","PPP");
+        var wide=line("fixture:wide",1,"PPP");
+        for(int i=1;i<12;i++)row(wide,"PPP");
+        for(String target:List.of("fixture:deep@0","fixture:wide@0")){
+            try{make(target,true,64,true);throw new AssertionError("accepted oversized plan");}
+            catch(ActionProblem e){assert e.status==409 && e.getMessage().contains("计划过大"):e;}
+            assert amount(log)==2 && amount(plank)==0 && amount(materials.get('P'))==0;
+        }
+        System.out.println("PASS planks runs 2/5/64 yield 4/10/128 or 8/20/256, missing 3, step and search limits");
+    }
     static void run()throws Exception{
         var ctor=Arrays.stream(PlayerInventoryAccess.Handle.class.getDeclaredConstructors()).filter(c->c.getParameterCount()==8).findFirst().get();
         ctor.setAccessible(true);
@@ -96,8 +139,9 @@ final class WorkshopCheck {
             "chest","furnace","oak_stairs","stone_stairs","bowl","etfuturum:white_bed","battlegear2:shield.wood",
             "battlegear2:shield.hide","battlegear2:spear.wood","gregtech:gt.metatool.01@14","gregtech:gt.metatool.01@34")){
             String key=(id.contains(":")?"":"minecraft:")+id+(id.contains("@")?"":"@0");
-            var made=make(key,true,id.contains("stairs")?8:1,true);
+            var made=make(key,true,id.contains("stairs")?2:1,true);
             assert made.get("executed").getAsBoolean();
+            if(id.contains("stairs"))assert made.getAsJsonObject("output").get("count").getAsInt()==8;
             assert made.getAsJsonObject("output").get("key").getAsString().equals(key);
         }
         assert amount(gt)==2 && amount(materials.get('D'))==0;
@@ -148,6 +192,7 @@ final class WorkshopCheck {
         line("fixture:shadow",1,"T");
         reject("fixture:shadow@0",false);
         assert thread==amount(materials.get('T'));
+        batches();
         rows.clear();
         // Forge tool-class contracts without loading the world or instantiating an avatar.
         var hatchet=new ItemTool(1,Item.ToolMaterial.WOOD,Collections.emptySet()){

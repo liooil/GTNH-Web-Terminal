@@ -15,7 +15,7 @@ import {
 export interface Terminal3DMountOptions {
   minimap?: HTMLCanvasElement;
   onZoom?: (percent: number) => void;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, fromLabel: boolean) => void;
 }
 
 interface Cell { x: number; z: number }
@@ -98,6 +98,7 @@ class Terminal3DController implements Terminal3DHandle {
   private placement: Placement | null = null;
   private preview: Preview | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private fitWhenVisible = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -288,6 +289,12 @@ class Terminal3DController implements Terminal3DHandle {
   }
 
   resize(): void {
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
+    if (this.fitWhenVisible) {
+      this.fitWhenVisible = false;
+      this.fitCamera();
+      return;
+    }
     this.mapDirty = true;
     this.options.onZoom?.(Math.round(this.renderer.zoom * 100));
     this.renderer.resize();
@@ -319,6 +326,9 @@ class Terminal3DController implements Terminal3DHandle {
   }
 
   private fitCamera(): void {
+    // A new scene may arrive while another terminal page is active.
+    this.fitWhenVisible = !this.canvas.clientWidth || !this.canvas.clientHeight;
+    if (this.fitWhenVisible) return;
     if (!this.scene) {
       this.renderer.center = [0, 0];
       this.renderer.zoom = 0.5;
@@ -372,7 +382,7 @@ class Terminal3DController implements Terminal3DHandle {
       label.classList.toggle('selected', node.id === this.selectedId);
       label.addEventListener('click', event => {
         event.stopPropagation();
-        this.selectFromScene(node.id);
+        this.selectFromScene(node.id, true);
       });
       this.labelLayer.appendChild(label);
       this.labelEls.set(node.id, label);
@@ -395,11 +405,11 @@ class Terminal3DController implements Terminal3DHandle {
     this.labelsSignature = '';
   }
 
-  private selectFromScene(id: string): void {
+  private selectFromScene(id: string, fromLabel = false): void {
     const node = this.scene?.nodesById.get(id);
     if (!node || (node.kind !== 'machine' && node.kind !== 'container')) return;
     this.setSelected(id);
-    this.options.onSelect?.(id);
+    this.options.onSelect?.(id, fromLabel);
   }
 
   private updateLabels(): void {
@@ -428,6 +438,7 @@ class Terminal3DController implements Terminal3DHandle {
   private readonly frame = (now: number): void => {
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.frame);
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     const animFrame = this.reduced.matches ? 0 : Math.floor(now / 260) % 4;
     if (animFrame !== this.lastAnimFrame) {
       this.lastAnimFrame = animFrame;
@@ -578,8 +589,7 @@ class Terminal3DController implements Terminal3DHandle {
   };
 
   private readonly onWindowResize = (): void => {
-    this.renderer.resize();
-    this.renderer.updateCamera();
+    this.resize();
   };
 }
 

@@ -149,7 +149,7 @@
         : !site.value ? '请先领取或加载自己的区块。' : problem || quote?.error || result?.reason
         || (result ? (result.canBuild ? '已通过检查，确认后才会修改世界。' : '当前位置不可用。')
           : quote ? '正在核对位置与背包…' : pin ? '背包或现场已变化，请重新核对坐标。'
-          : view ? '点选地面确定位置，右键旋转。' : '打开 3D 选址，或填写区内坐标后核对。');
+          : view ? '在工厂视图点选地面，右键旋转。' : '可在工厂选址或填写坐标。');
       if (el('note').textContent !== note) el('note').textContent = note;
       el('note').classList.toggle('bld-bad', tint === 'invalid');
       ctx.onPlacement?.(view && !suspended ? {
@@ -223,6 +223,7 @@
     }
     map.onclick = async () => {
       if (blocked() || opening) return;
+      ctx.showFactory?.();
       pin = hover = quote = null;
       if (view) return render();
       const token = generation; opening = true; render();
@@ -306,10 +307,9 @@
       const row = shape().map(id => names[id]).join(' → ');
       drawLayout();
       el('guide').textContent = smelting()
-        ? '选控制器正下方的地面。3D 仅标出占地，分层图随朝向旋转。建成后到冶炼面板操作，暂不支持拆除。'
+        ? '选控制器下方的地面。3D 仅标占地，建成后暂不可拆。'
         : (shape().length > 1 ? `${row} · 从首格向${directions[(rotation+1)%4]}展开。` : row + '。')
-        + (removing() ? '清空后再拆；双箱请用双箱蓝图。' : '只用背包里的成品方块，避开火把和围栏。')
-        + (view ? '拖动平移，右键旋转，点选后核对。' : '');
+        + (removing() ? '清空后再拆，双箱请用双箱蓝图。' : '使用背包成品方块，避开火把和围栏。');
       paint();
     }
     function reset() {

@@ -8,11 +8,13 @@ import cpw.mods.fml.common.SidedProxy;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import cpw.mods.fml.common.event.FMLServerStartedEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
+import cpw.mods.fml.common.event.FMLServerStoppedEvent;
 import cpw.mods.fml.common.event.FMLServerStoppingEvent;
 
 /**
- * GTNH Web Terminal: a server-only Forge mod that exposes a browser terminal for a live GTNH factory.
+ * GTNH Web Terminal: a dedicated and integrated server Forge mod that exposes a browser terminal for a live GTNH factory.
  */
 @Mod(
     modid = GtnhWebTerminal.MODID,
@@ -30,7 +32,7 @@ public class GtnhWebTerminal {
     public static GtnhWebTerminal instance;
 
     @SidedProxy(
-        clientSide = "dev.liooil.gtnhwebterminal.CommonProxy",
+        clientSide = "dev.liooil.gtnhwebterminal.ClientProxy",
         serverSide = "dev.liooil.gtnhwebterminal.CommonProxy")
     public static CommonProxy proxy;
 
@@ -52,6 +54,16 @@ public class GtnhWebTerminal {
     @Mod.EventHandler
     public void serverStarting(FMLServerStartingEvent event) {
         proxy.serverStarting(event);
+    }
+
+    @Mod.EventHandler
+    public void serverStarted(FMLServerStartedEvent event) {
+        proxy.serverStarted();
+    }
+
+    @Mod.EventHandler
+    public void serverStopped(FMLServerStoppedEvent event) {
+        proxy.serverStopped();
     }
 
     @Mod.EventHandler

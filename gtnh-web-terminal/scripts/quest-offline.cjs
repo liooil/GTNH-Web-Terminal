@@ -56,6 +56,10 @@ public final class OreDictionary {
 import net.minecraft.world.WorldServer;
 public class MinecraftServer {
   public WorldServer[] worldServers = { new WorldServer() };
+  public boolean integrated;
+  public String getServerOwner() { return "fixture"; }
+  public boolean isDedicatedServer() { return !integrated; }
+  public boolean isServerInOnlineMode() { return integrated; }
   public net.minecraft.server.management.ServerConfigurationManager getConfigurationManager() { return null; }
 }`);
   fs.writeFileSync(path.join(tmp,'World.java'), 'package net.minecraft.world; public class World {}');

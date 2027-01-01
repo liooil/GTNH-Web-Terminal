@@ -33,6 +33,8 @@ async function main() {
     };
   });
   let task, ticks;
+  const planks = {item:'minecraft:planks',key:'minecraft:planks@0',count:4,label:'橡木木板',meta:0};
+  let logs, made, issued, nonce = 0, failExecute = false, failSync = false;
   const ranch={revision:0,bound:false};
   const wildPig={species:'PIG',id:1,age:0,origin:'野外发现',hp:10};
   const herd={alarm:0,recovery:0};
@@ -42,13 +44,20 @@ async function main() {
     const json = data => route.fulfill({json:data});
     if (url.origin !== origin) return route.abort();
     if (p === '/api/v1/me') return json({ok:true,authenticated:true,player});
+    if (p === '/api/v1/chat') return json({ok:true,actor:player,result:{seq:0,messages:[]}});
     if (p === '/api/v1/snapshot') return json(snapshot);
     if (p === '/api/v1/player/inventory/init') {
       assert.equal(route.request().headers()['x-gtweb-player'],player.uuid);
       inventory.exists=true;
       return json({inventory:{...inventory,created:true}});
     }
-    if (p === '/api/v1/player/inventory') return json({inventory});
+    if (p === '/api/v1/player/inventory') {
+      if (failSync) {
+        failSync = false;
+        return route.fulfill({status:503,json:{ok:false,error:'背包读取失败'}});
+      }
+      return json({inventory});
+    }
     if (p === '/api/v1/artwork/texture') return route.fulfill({status:404});
     if (p === '/api/v1/artwork/sound') {
       if (!index) return route.fulfill({status:404});
@@ -132,12 +141,39 @@ async function main() {
         return json({result:{state:h.state}});
       }
       if (a.type==='craft.menu') return json({result:{heat:[],dishes:[{key:'minecraft:bowl@0',label:'碗'}]}});
-      if(a.type==='craft.plan'&&a.key==='minecraft:wooden_pickaxe@0')return json({result:{ready:true,bench:true,missing:[],planStamp:'wood',output:{item:'minecraft:wooden_pickaxe',label:'木镐',count:1},steps:[{depth:0,times:1,width:3,station:'工作台',inputs:[{label:'木板',count:1}],output:{label:'木镐',count:1}}]}});
-      if(a.type==='craft.execute'&&a.key==='minecraft:wooden_pickaxe@0'){assert.equal(a.planStamp,'wood');return json({result:{executed:true,output:{label:'木镐',count:1}}});}
+      if (a.key === planks.key && a.type === 'craft.plan') {
+        const runs = a.count, perRun = planks.count, output = {...planks,count:runs*perRun};
+        assert.ok(Number.isInteger(runs) && runs>=1 && runs<=64);
+        const ready = logs.count >= runs, missing = ready ? [] : [{...logs,count:runs-logs.count}];
+        issued = ready ? {runs,stamp:'plan-'+(++nonce)} : null;
+        return json({result:{ready,bench:true,missing,planStamp:issued?.stamp,runs,perRun,output,
+          steps:[{depth:0,times:runs,width:1,station:'随身',inputs:[{...logs,count:1}],output}]}});
+      }
+      if (a.key === planks.key && a.type === 'craft.execute') {
+        assert.equal(a.count,2);
+        assert.ok(issued && a.planStamp === issued.stamp && issued.runs===a.count && logs.count >= a.count);
+        issued = null;
+        if (failExecute) {
+          failExecute = false;
+          return route.fulfill({status:504,json:{ok:false,error:'Server action not confirmed'}});
+        }
+        logs.count -= a.count;
+        logs.stamp = 'logs-'+logs.count;
+        const output = {...planks,count:planks.count*a.count};
+        made.count += output.count;
+        made.stamp = 'made-'+made.count;
+        return json({result:{executed:true,output,runs:a.count,perRun:planks.count,minRevision:++snapshot.revision}});
+      }
       if (a.type==='craft.plan') return json({result:{output:{label:'碗'},steps:[{station:'工坊',inputs:[{label:'木板'}],output:{label:'碗'},times:1}],planStamp:'checked',ready:true}});
       if (a.type==='craft.execute') {assert.equal(a.planStamp,'checked');return json({result:{executed:true}});}
       if (a.type==='hunt.eat') {assert.equal(a.stamp,'fresh');assert.equal(a.slot,7);inventory.slots.pop();return json({result:{}});}
-      if (a.type === 'craft.search') return json({result:{items:[{item:'minecraft:wooden_pickaxe',key:'minecraft:wooden_pickaxe@0',count:1,label:'木镐',meta:0}],more:false,bench:true}});
+      if (a.type === 'craft.search') {
+        const choices = [planks,{item:'minecraft:wooden_pickaxe',key:'minecraft:wooden_pickaxe@0',count:1,label:'木镐',meta:0},
+          ...Array.from({length:23}, (_,i) => ({item:'fixture:part',key:'fixture:part@'+i,count:1,label:'零件'+i,meta:i}))];
+        const matches = choices.filter(item => item.label.includes(a.query));
+        const items = matches.slice(a.offset,a.offset+24), nextOffset = a.offset + items.length;
+        return json({result:{items,nextOffset,more:nextOffset < matches.length,bench:true}});
+      }
       if (a.type === 'build.quote') return json({result:{...a,materials:[],canBuild:false}});
     }
     if (p === '/' || /^\/\w+\.(css|html|js|png)$/.test(p)) return route.fulfill({path:path.join(web,p === '/'?'index.html':p)});
@@ -146,10 +182,85 @@ async function main() {
   });
   async function checkGarden(mobile){
     inventory.slots.push({index:4,count:1,item:'minecraft:wooden_axe',stamp:'hatchet',label:'木斧'});
+    logs = {index:2,section:'hotbar',item:'minecraft:log',label:'原木',count:4,stamp:'logs-4',meta:0};
+    made = {...planks,index:3,section:'hotbar',count:0,stamp:'empty'};
+    inventory.slots.push(logs,made);
+    await $('#auto').uncheck();
+    await $('#refresh').click();
+    await page.waitForFunction(()=>state.inventory.slots.some(s=>s.stamp==='logs-4') && !state.read);
     await $('[data-work=Craft]').click();
+    await $('.craft-next:enabled').waitFor();
+    assert.equal(await $('.craft-results').textContent(),'全部可合成物品 · 第 1 页');
+    assert.equal(await $('.craft-choice').count(),24);
+    await $('.craft-next').click();
+    await $('.craft-prev:enabled').waitFor();
+    assert.equal(await $('.craft-results').textContent(),'全部可合成物品 · 第 2 页');
+    assert.equal(await $('.craft-choice').count(),1);
+    await $('.craft-prev').click();
+    await $('.craft-next:enabled').waitFor();
+    await $('.craft-search input').fill('木镐');
+    await $('.craft-search button[type=submit]').click();
+    await $('.craft-choice').first().waitFor();
+    assert.equal(await $('.craft-results').textContent(),'搜索结果 · 第 1 页');
+    assert.equal(await $('.craft-choice').count(),1);
+    assert.equal(await $('.craft-starters').count(),0);
+    assert.equal(await $('.craft-search button').count(),1);
+    await $('.craft-search input').fill('');
+    await $('.craft-next:enabled').waitFor();
+    assert.equal(await $('.craft-results').textContent(),'全部可合成物品 · 第 1 页');
+    assert.equal(await $('.craft-choice').count(),24);
+    assert.equal(actions.filter(x=>x.type==='craft.search').at(-1).query,'');
     await $('.craft-choice').first().click();
-    await $('.craft-execute:enabled').click();
-    await page.waitForFunction(()=>document.querySelector('#workCraft').innerText.includes('已合成'));
+    await $('.craft-execute:enabled').waitFor();
+    assert.match(await $('.craft-controls label').textContent(),/合成次数/);
+    assert.doesNotMatch(await $('body').textContent(),/至少新增/);
+    const runs = $('.craft-controls input');
+    await runs.fill('65');
+    await $('.craft-status').filter({hasText:'合成次数须为'}).waitFor();
+    assert.ok(await $('.craft-execute').isDisabled());
+    await runs.fill('5');
+    await $('.craft-missing').waitFor();
+    assert.match(await $('.craft-missing').textContent(),/原木×1/);
+    assert.ok(await $('.craft-execute').isDisabled());
+    const start = actions.length;
+    const batches = () => actions.slice(start).filter(x=>x.key===planks.key);
+    await runs.fill('2');
+    for (let batch=1;batch<=2;batch++) {
+      await $('.craft-status').filter({hasText:'预计新增 橡木木板 ×8 · 2 次，每次 ×4'}).waitFor();
+      await $('.craft-execute:enabled').click();
+      await page.waitForFunction(n=>state.inventory.slots.some(s=>s.stamp==='made-'+8*n),batch);
+      assert.equal(logs.count,4-2*batch);
+      assert.equal(made.count,8*batch);
+      if (batch===1) {
+        await $('.craft-execute:enabled').waitFor();
+        assert.equal(await runs.inputValue(),'2');
+        assert.equal(await $('.craft-plan .craft-step').count(),1);
+        assert.match(await $('.craft-plan .craft-step').textContent(),/2 次/);
+      }
+    }
+    await $('.craft-missing').waitFor();
+    assert.match(await $('.craft-missing').textContent(),/原木×2/);
+    assert.ok(await $('.craft-execute').isDisabled());
+    assert.deepEqual(batches().map(x=>x.type),['craft.plan','craft.execute','craft.plan','craft.execute','craft.plan']);
+    assert.ok(batches().every(x=>x.count===2));
+    assert.notEqual(batches()[1].planStamp,batches()[3].planStamp);
+
+    // A lost response and a failed inventory read must both leave the spent plan disabled.
+    logs.count=2; logs.stamp='logs-2';
+    await $('#refresh').click();
+    await page.waitForFunction(()=>state.inventory.slots.some(s=>s.stamp==='logs-2') && !state.read);
+    await $('.craft-refresh').click();
+    await $('.craft-execute:enabled').waitFor();
+    failExecute=!mobile; failSync=mobile;
+    await $('.craft-execute').click();
+    await $('.craft-status').filter({hasText:mobile?'背包同步失败':'结果未确认'}).waitFor();
+    await page.waitForFunction(()=>!state.read);
+    await $('#refresh').click();
+    await page.waitForFunction(()=>!state.read && !state.error);
+    assert.ok(await $('.craft-execute').isDisabled());
+    assert.deepEqual(batches().slice(5).map(x=>x.type),['craft.plan','craft.execute']);
+    inventory.slots.splice(-2);
+    await $('#auto').check();
     await $('[data-work=Garden]').click();
     await $('[data-g=trail]').click();
     await $('[data-g=depart]').click();
@@ -178,6 +289,45 @@ async function main() {
   try {
     await page.goto(origin);
     await page.waitForFunction(() => state.view3d && !document.querySelector('#view3d-empty').offsetWidth);
+    const pageIs = async key => {
+      assert.equal(await $('#app > nav#workTabs [aria-pressed=true]').getAttribute('data-work'),key);
+      assert.equal(await $('#map').isVisible(),key==='Factory');
+      assert.equal(await $('#dock').isVisible(),key!=='Factory');
+      assert.equal(await $('#plotBadge').isVisible(),key==='Platform');
+      assert.ok(await page.evaluate(()=>['body','#workTabs','#studio','#dockBody'].every(s=>{
+        const el=document.querySelector(s);return el.scrollWidth<=el.clientWidth+1;
+      })), 'horizontal overflow in '+key);
+    };
+    await pageIs('Factory');
+    await page.evaluate(()=>{window.firstView=state.view3d;});
+    const view=$('#factory3d-canvas');
+    await view.hover({position:{x:300,y:110}});
+    assert.equal(await view.getAttribute('title'),null);
+    assert.equal(await view.getAttribute('aria-describedby'),'view3d-meta');
+    assert.equal(await view.getAttribute('aria-label'),'GTNH 工厂 3D 视图');
+    assert.equal(await view.getAttribute('tabindex'),'0');
+    assert.equal(await $('#roof3d[title],#zoom3d[title],#recenter3d[title]').count(),0);
+    const camera=()=>page.evaluate(()=>[...state.view3d.renderer.center,state.view3d.renderer.zoom]);
+    await view.focus();
+    await page.keyboard.press('Home');
+    const originCamera=await camera();
+    await page.keyboard.press('ArrowRight');
+    assert.notDeepEqual((await camera()).slice(0,2),originCamera.slice(0,2));
+    await page.keyboard.press('-');
+    assert.ok((await camera())[2]<originCamera[2]);
+    await page.keyboard.press('+');
+    assert.ok(Math.abs((await camera())[2]-originCamera[2])<1e-6);
+    await page.keyboard.press('Home');
+    assert.deepEqual(await camera(),originCamera);
+    assert.ok(await view.evaluate(el=>el===document.activeElement && !el.closest('[title]')));
+    await $('#zoomIn3d').click();
+    const zoom = await $('#zoom3d').textContent();
+    await $('[data-work=Mining]').click();
+    await pageIs('Mining');
+    await $('[data-work=Factory]').click();
+    await pageIs('Factory');
+    assert.equal(await $('#zoom3d').textContent(),zoom);
+    await $('#recenter3d').click();
     await page.waitForFunction(() => {
       const c = document.querySelector('#factory3d-canvas'), gl = c.getContext('webgl2');
       const p = new Uint8Array(32 * 32 * 4);
@@ -185,6 +335,7 @@ async function main() {
       return new Set(new Uint32Array(p.buffer)).size > 2 && p[1] > p[0] && gl.getError() === gl.NO_ERROR;
     });
     await $('[data-work=Animals]').click();
+    await pageIs('Animals');
     await $('[data-op=settle]').click();
     await $('[data-op=scout]').click();
     await $('[data-op=track]').click();
@@ -193,13 +344,14 @@ async function main() {
     await $('[data-op=leave]').click();
     await $('[data-op=track]').waitFor();
     await checkGarden(false);
-    await $('[data-work=Mining]').click();
+    await $('[data-work=Factory]').click();
     await $('#minimap3d').click();
     await $('#roof3d').click();
     await $('#names3d').click();
     assert(await $('#view3d-labels').isHidden());
     await $('#names3d').click();
     await $('#recenter3d').click();
+    await $('[data-work=Mining]').click();
     assert.equal(await $('#workMining progress').count(),0);
     const clay = $('[data-resource="clay"] .mining-target');
     await $('[data-resource="clay"] strong').click();
@@ -240,9 +392,22 @@ async function main() {
     assert.equal(actions.filter(x => x.type.startsWith('mine.')).at(-1).type,'mine.stop');
     await $('[data-work="Building"]').click();
     await $('.bld-map').click();
+    await $('#rotate3d').waitFor();
+    await pageIs('Factory');
+    const stage=$('#factory3d-canvas'), rect=await stage.boundingBox();
+    await stage.click({position:{x:Math.floor(rect.width/2)+24,y:Math.floor(rect.height/2)}});
+    await $('#review3d').waitFor();
+    const pinned=await $('#view3d-meta').textContent();
+    await $('[data-work=Logistics]').click();
+    await page.keyboard.press('f');
+    await pageIs('Factory');
+    assert.equal(await $('#view3d-meta').textContent(),pinned);
+    await $('#review3d').click();
+    await pageIs('Building');
     await $('.bld-stop').waitFor();
     await $('.bld-stop').click();
     await $('[data-work="Foundry"]').click();
+    assert.equal(await $('.fdy-help').count(),0);
     await $('[data-work="Hunt"]').click();
     assert(await $('#workHunt .hunt-start').isDisabled());
     async function adventure(){
@@ -284,6 +449,8 @@ async function main() {
     await $('[data-work="Mining"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-resource=clay] .mining-target').disabled);
     await $('[data-work="Platform"]').click();
+    await pageIs('Platform');
+    assert.equal(await $('#plotBadge').textContent(),'已申领 1 个区块');
     await page.waitForFunction(() => document.querySelector('#platformFloor').disabled);
     assert.equal(await $('#platformFloor').inputValue(),'grass');
     platform.floor = 'dirt';
@@ -306,21 +473,52 @@ async function main() {
       {...common, id:'box', x:-8, kind:'container', label:'箱子', capacity:27},
     ];
     await $('#refresh').click();
+    await $('[data-work=Factory]').click();
     await $('.view3d-label[data-node-id=kiln]').click();
     assert.equal(await $('#machinePick').inputValue(), 'kiln');
     assert(await $('#workFurnace').isVisible());
+    await $('[data-work=Factory]').click();
     await $('.view3d-label[data-node-id=box]').click();
     assert.equal(await $('#chestPick').inputValue(), 'box');
     await $('[data-work="Logistics"]').click();
     assert(await $('#backpack').isVisible());
-    await $('#openMap').click();
+    await pageIs('Logistics');
+    await $('[data-work=Factory]').click();
     assert(await $('#dock').isHidden() && await $('#map').isVisible());
     await $('#refresh').click();
     await page.waitForFunction(() => !state.read);
     assert(await $('#dock').isHidden() && await $('#map').isVisible());
-    await $('#openMap').click();
     await $('.view3d-label[data-node-id=kiln]').waitFor();
+    await $('[data-work=Logistics]').click();
     await page.setViewportSize({width:390,height:844});
+    await pageIs('Logistics');
+    await $('[data-work=Factory]').click();
+    await pageIs('Factory');
+    await page.waitForFunction(()=>{
+      const c=document.querySelector('#factory3d-canvas');
+      return firstView===state.view3d && c.clientHeight>100 && c.clientWidth>300 &&
+        Math.abs(c.width/c.height-c.clientWidth/c.clientHeight)<.01 && !c.getContext('webgl2').isContextLost();
+    });
+    assert.equal(await page.evaluate(()=>state.view3d.getSelected()),'box');
+    const canvas=$('#factory3d-canvas'), z=await $('#zoom3d').textContent();
+    await canvas.hover({position:{x:180,y:150}});
+    assert.equal(await canvas.getAttribute('title'),null);
+    await page.mouse.wheel(0,-125);
+    await page.waitForFunction(prev=>document.querySelector('#zoom3d').textContent!==prev,z);
+    const beforePan=await page.evaluate(()=>[...state.view3d.renderer.center]);
+    const bounds=await canvas.boundingBox();
+    await page.mouse.move(bounds.x+130,bounds.y+95);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+156,bounds.y+112,{steps:4});
+    await page.mouse.up();
+    assert.notDeepEqual(await page.evaluate(()=>state.view3d.renderer.center),beforePan);
+    await $('#recenter3d').click();
+    await $('.view3d-label[data-node-id=kiln]').click();
+    await pageIs('Inspect');
+    await $('[data-work=Mining]').click();
+    await pageIs('Mining');
+    await $('[data-work=Craft]').click();
+    await pageIs('Craft');
     await adventure();
     await $('[data-work="Platform"]').click();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -352,7 +550,7 @@ async function main() {
     await $('[data-work=Animals]').waitFor({state:'hidden'});
     assert.equal(await $('#workAnimals .pasture-content').innerHTML(),'');
     assert.deepEqual(errors,[]);
-    console.log('PASS Edge offline workshop, WebGL, hold, hit mask, Ogg decoding, tabs, hunt platform quotes, pause/resume mobile first claim, expedition, crafting, garden & kitchen desktop + 390px, eating, wildlife, ranch confirmation and suspension', sounds);
+    console.log('PASS Edge offline workshop, WebGL, hold, hit mask, Ogg decoding, tabs, hunt platform quotes, pause/resume mobile first claim, expedition, craft twice with fresh stamps, shortage, 504, sync failure, garden & kitchen desktop + 390px, eating, wildlife, ranch confirmation and suspension', sounds);
   } finally {
     await browser.close();
   }

@@ -54,10 +54,7 @@ public class RanchCheck {
         try {call("scout",0,"PIG");throw new AssertionError();}catch(ActionProblem correct){}
         act("build",0);
         assert BackpackTxn.debits==4;
-        var guide=RanchService.summary(server.worldServers[0],user);
-        assert guide.get("running").getAsBoolean() && guide.get("pen").getAsBoolean();
-        assert guide.get("beds").getAsInt()==0 && guide.get("stock").getAsInt()==0;
-        assert RanchService.summary(server.worldServers[0],UUID.randomUUID()).entrySet().isEmpty();
+        assert status().get("bound").getAsBoolean() && read().pen && read().stock()==0;
         capture(1); capture(2);
         assert read().stock()==2 && read().count(false,Ranch.Species.PIG,false)==2;
         denied("breed",1);
@@ -115,10 +112,10 @@ public class RanchCheck {
         long t=read().ticks;
         PlotClaims.running=false; tick(5000);denied("feed",0);
         PlotClaims.running=true; SnapshotCollector.loaded=false; tick(5000);
-        assert !RanchService.summary(server.worldServers[0],user).get("running").getAsBoolean();
+        assert read().ticks==t;
         SnapshotCollector.loaded=true; assert status().get("ticks").getAsLong()==t;
         PlotClaims.claim=UUID.randomUUID();tick(5000);
-        assert !RanchService.summary(server.worldServers[0],user).get("running").getAsBoolean();
+        assert read().ticks==t;
         assert !status().get("bound").getAsBoolean();
         act("settle",0);
         assert read().ticks==t && read().find(3)==null;

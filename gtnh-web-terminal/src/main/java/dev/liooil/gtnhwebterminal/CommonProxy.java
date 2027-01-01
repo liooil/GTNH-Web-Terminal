@@ -1,21 +1,23 @@
 package dev.liooil.gtnhwebterminal;
 
+import java.io.File;
+
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 import cpw.mods.fml.common.event.FMLServerStoppingEvent;
-import net.minecraft.server.dedicated.DedicatedServer;
 
 public class CommonProxy {
 
-    private WebTerminalRuntime runtime;
+    protected volatile WebTerminalRuntime runtime;
+    protected File clientDirectory;
 
     public void preInit(FMLPreInitializationEvent event) {
         Config.synchronizeConfiguration(event.getSuggestedConfigurationFile());
         // Discard saved Terminal tickets even if progression was disabled between boots.
-        if (event.getSide().isServer()) WorkshopTickets.install();
-        GtnhWebTerminal.LOG.info("GTNH Web Terminal {} loaded (server-only web service).", Tags.VERSION);
+        WorkshopTickets.install();
+        GtnhWebTerminal.LOG.info("GTNH Web Terminal {} loaded.", Tags.VERSION);
     }
 
     public void init(FMLInitializationEvent event) {
@@ -24,23 +26,29 @@ public class CommonProxy {
     public void postInit(FMLPostInitializationEvent event) {}
 
     public void serverStarting(FMLServerStartingEvent event) {
-        if (!(event.getServer() instanceof DedicatedServer)) {
-            GtnhWebTerminal.LOG.info("Skipping the web service on an integrated server.");
-            return;
-        }
-        if (!Config.enabled) {
-            GtnhWebTerminal.LOG.info("Disabled by config; not starting the web service.");
-            return;
-        }
-        runtime = new WebTerminalRuntime(event.getServer());
-        runtime.start();
-        event.registerServerCommand(new CommandGtWeb(runtime));
+        if (runtime != null) serverStopped();
+        if (!Config.enabled) return;
+        WebTerminalRuntime next = new WebTerminalRuntime(event.getServer());
+        runtime = next;
+        event.registerServerCommand(new CommandGtWeb(next));
+    }
+
+    public void serverStarted() {
+        WebTerminalRuntime current = runtime;
+        if (current != null && !current.start(clientDirectory)) runtime = null;
     }
 
     public void serverStopping(FMLServerStoppingEvent event) {
-        if (runtime != null) {
-            runtime.stop();
-            runtime = null;
-        }
+        close(true);
+    }
+
+    public void serverStopped() {
+        close(false); // Startup failure or crash: the world may already have unloaded.
+    }
+
+    private void close(boolean save) {
+        WebTerminalRuntime current = runtime;
+        runtime = null;
+        if (current != null) current.stop(save);
     }
 }

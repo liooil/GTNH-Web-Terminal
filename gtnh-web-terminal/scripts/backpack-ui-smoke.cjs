@@ -40,9 +40,10 @@ async function bagSlot(page, text) {
   await page.fill('#playerName', playerName);
   await page.locator('#offlineForm button[type=submit]').click();
   await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+  await page.click('[data-work=Logistics]');
   await page.waitForFunction(() => document.querySelectorAll('#bpMain .bp-slot').length === 27
     && document.querySelector('#bpMeta').innerText.includes('/37 格'), null, { timeout: 15000 });
-  await page.waitForSelector('article.machine', { timeout: 10000 });
+  await page.waitForSelector('article.machine', { state: 'attached', timeout: 10000 });
 
   const meta = await page.locator('#bpMeta').innerText();
   const mainCount = await page.locator('#bpMain .bp-slot').count();
@@ -111,8 +112,10 @@ async function bagSlot(page, text) {
   console.log('PASS UI backpack -> chest: Coal x16 in chest');
 
   // 5) Chest -> backpack via its per-slot button.
+  await page.click('[data-work=Inspect]');
   const logRow = page.locator('article.container .slot', { hasText: '橡木' }).first();
   await logRow.locator('button', { hasText: '取到背包' }).click();
+  await page.click('[data-work=Logistics]');
   await page.waitForSelector('#backpack .bp-slot:has-text("橡木")', { timeout: 8000 });
   const logBagSlot = await bagSlot(page, '橡木');
   console.log('log bag slot:', (await logBagSlot.innerText()).replace(/\n/g, ' | '));
@@ -124,6 +127,7 @@ async function bagSlot(page, text) {
   const toMachine = page.locator('#bpToMachine');
   console.log('bpToMachine label:', await toMachine.innerText());
   await toMachine.click();
+  await page.click('[data-work=Inspect]');
   await page.waitForFunction(() => {
     const card = document.querySelector('article.machine');
     return !!card && card.innerText.includes('处理进度') && !card.innerText.includes('0 / 0 ticks');
@@ -131,6 +135,7 @@ async function bagSlot(page, text) {
   console.log('PASS UI backpack -> machine: progress started');
   await page.locator('article.machine .slot', { hasText: '木末' }).locator('button', { hasText: '取到背包' }).waitFor({ timeout: 60000 });
   await page.locator('article.machine .slot', { hasText: '木末' }).locator('button', { hasText: '取到背包' }).click();
+  await page.click('[data-work=Logistics]');
   await page.waitForSelector('#backpack .bp-slot:has-text("木末")', { timeout: 8000 });
   console.log('PASS UI machine output -> backpack: Wood Pulp appears');
   const woodPulpIcon = await page.locator('#backpack img.bp-icon').evaluateAll(imgs => {

@@ -27,6 +27,7 @@ async function fixture(t, authenticated = true) {
     if (![origin,'https://other.invalid'].includes(url.origin)) return route.abort();
     const json = (data, status = 200) => route.fulfill({status, json:data});
     if (p === '/api/v1/me') return json({ok:true, authenticated, player:authenticated ? player : null});
+    if (p === '/api/v1/chat') return json({ok:true, actor:player, result:{seq:0,messages:[]}});
     if (p === '/api/v1/auth/mode') return json({ok:true, onlineMode:false});
     if (p === '/api/v1/auth/offline') {
       const input = req.postDataJSON().name;
@@ -113,6 +114,63 @@ test('offline login remembers exact case only on success, with no implicit login
   assert.deepEqual(logins,[name,'Rejected',name,'Next_Name']);
 });
 
+test('busy login preserves the name, unlocks submit and waits for an explicit retry', async t => {
+  const {page, logins} = await fixture(t, false);
+  const input = page.locator('#playerName'), enter = page.locator('#offlineForm button');
+  const busy = '服务器正忙，请稍后重试。';
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/auth/offline', async route => {
+    logins.push(route.request().postDataJSON().name);
+    await held;
+    await route.fulfill({status:503,json:{ok:false,error:busy}});
+  }, {times:1});
+  await page.goto(origin);
+  await input.fill(name);
+  await enter.click();
+  assert.ok(await enter.isDisabled());
+  await input.press('Enter');
+  await page.evaluate(() => document.querySelector('#offlineForm').requestSubmit());
+  release();
+  await page.getByText('登录失败：'+busy,{exact:true}).waitFor();
+  assert.ok(await enter.isEnabled());
+  assert.equal(await input.inputValue(),name);
+  assert.equal(await page.evaluate(k => localStorage.getItem(k),key),null);
+  assert.ok(await page.locator('#app').isHidden());
+  assert.deepEqual(logins,[name]);
+  await enter.click();
+  await page.locator('#app').waitFor();
+  assert.deepEqual(logins,[name,name]);
+});
+
+test('Microsoft login stops polling a redeemed code on a busy permission check', async t => {
+  const {page} = await fixture(t, false);
+  const calls = [];
+  await page.route('**/api/v1/auth/mode', route => route.fulfill({
+    json:{ok:true,onlineMode:true,microsoftConfigured:true}
+  }));
+  await page.route('**/api/v1/auth/microsoft/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    calls.push(path);
+    if (path.endsWith('/start')) return route.fulfill({
+      json:{ok:true,flowId:'test',interval:5,verificationUri:'https://example.invalid',userCode:'demo'}
+    });
+    return route.fulfill({status:503,json:{ok:false,error:'服务器正忙，请稍后重试。'}});
+  });
+  await page.clock.install({time:new Date('2026-01-01T12:00:00Z')});
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'));
+  await page.goto(origin);
+  await page.click('#msStart');
+  await page.locator('#msFlow').waitFor();
+  await page.clock.fastForward(5000);
+  await page.getByText('Microsoft 登录失败：服务器正忙，请稍后重试。',{exact:true}).waitFor();
+  await page.clock.fastForward(30000);
+  assert.deepEqual(calls,['/api/v1/auth/microsoft/start','/api/v1/auth/microsoft/poll/test']);
+  assert.ok(await page.locator('#msFlow').isHidden());
+  assert.ok(await page.locator('#msStart').isEnabled());
+  assert.ok(await page.locator('#app').isHidden());
+});
+
 test('invalid saved names, Microsoft identity and denied storage', async t => {
   const {page} = await fixture(t, false);
   await page.goto(origin);
@@ -190,10 +248,9 @@ test('repeated partial failures release the other request, retain both panels an
     const result = await page.evaluate(async () => {
       const attempt = sync();
       respond('snapshot', new TypeError('Failed to fetch'));
-      await attempt;
-      return [metrics(), state.snapshot.revision, state.inventory.name, locked(), $('#connection').textContent];
+      return [await attempt, metrics(), state.snapshot.revision, state.inventory.name, locked(), $('#connection').textContent];
     });
-    assert.deepEqual(result,[clean,1,name,true,'未同步']);
+    assert.deepEqual(result,[false,clean,1,name,true,'未同步']);
   }
   assert.match(await page.textContent('#warning'), /Failed to fetch/);
   assert.deepEqual(await page.evaluate(async () => {
@@ -222,13 +279,12 @@ test('old finally cannot cancel the replacement, the current 7500 ms timeout can
     const old = sync();
     const next = sync();
     const current = state.read;
-    await old;
+    const superseded = await old;
     const during = [metrics(), current === state.read, current.signal.aborted, state.error];
     succeed(4);
-    await next;
-    return [during,metrics(),state.snapshot.revision,state.inventory.name];
+    return [superseded,await next,during,metrics(),state.snapshot.revision,state.inventory.name];
   });
-  assert.deepEqual(result,[[[2,1,true],true,false,''],clean,4,'Bag4']);
+  assert.deepEqual(result,[false,true,[[2,1,true],true,false,''],clean,4,'Bag4']);
   await page.evaluate(() => $('#refresh').click());
   await page.clock.runFor(7499);
   assert.deepEqual(await page.evaluate(() => [metrics(), readCount]),[[2,1,true],6]);
@@ -269,9 +325,8 @@ test('hiding during a write follow-up preserves the minimum revision check', asy
   assert.deepEqual(await page.evaluate(() => [metrics(),state.snapshot.revision]),[[1,1,true],1]);
   assert.deepEqual(await page.evaluate(async () => {
     respond('snapshot',Response.json({...state.snapshot,revision:7}));
-    await followUp;
-    return [metrics(),state.snapshot.revision,state.inventory.name];
-  }),[clean,7,'Bag6']);
+    return [await followUp,metrics(),state.snapshot.revision,state.inventory.name];
+  }),[true,clean,7,'Bag6']);
 });
 
 test('401, identity mismatch and logout release reads and return to the gate', async t => {

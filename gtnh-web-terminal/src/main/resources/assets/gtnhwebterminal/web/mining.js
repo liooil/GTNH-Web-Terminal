@@ -139,9 +139,8 @@
     const info = node('div', 'mine-info'), zone = node('div', 'mine-zone');
     const faces = node('div', 'mine-row');
     const down = node('button'), along = node('button'), revisit = node('select');
-    const outcrop = node('select');
+    const ores = new Map();
     revisit.setAttribute('aria-label','回访已露面');
-    outcrop.setAttribute('aria-label','选择地表露头');
     faces.append(down, along);
     const wood = node('select');
     wood.setAttribute('aria-label', '原木种类');
@@ -163,7 +162,6 @@
     down.onclick = () => chooseMode('down');
     along.onclick = () => chooseMode('along');
     revisit.onchange = () => { level = Number(revisit.value); chooseMode('along'); };
-    outcrop.onchange = () => chooseMode(outcrop.value || 'down');
     wood.onchange = () => render();
 
     function showRegion(data, fresh = false) {
@@ -171,6 +169,21 @@
       if (fresh) {
         mode = 'down';
         level = 0;
+        for (const t of ores.values()) t.card.remove();
+        ores.clear();
+      }
+      // Preserve the held DOM node, pointer capture and each ore's tool choice across heartbeats.
+      // The server omits exhausted faces. Leave them disabled until the next region read.
+      for (const t of ores.values()) t.left = 0;
+      for (const ore of data?.outcrops || []) {
+        if (!ore.key.startsWith('out:') || !(ore.count > 0)) continue;
+        let target = ores.get(ore.key);
+        if (!target) {
+          target = makeTarget(['dig',ore.label,'stone','stone','pickaxe'], ore.key);
+          ores.set(ore.key, target);
+          grid.insertBefore(target.card, targets[0].card);
+        }
+        target.left = ore.count;
       }
       const woods = Object.keys(data?.surface || {}).filter(k => k.startsWith('log:')).map(k => +k.slice(4));
       const selected = !fresh && woods.includes(+wood.value) ? +wood.value : woods.find(i => data.surface['log:' + i]);
@@ -186,13 +199,10 @@
         row.disabled = !data.along[i];
         return row;
       });
-      if (!layers.length) rows.unshift(option(rows.length ? '查看已挖路径' : '向下挖开后可回访各层', 0));
+      if (!layers.length) rows.unshift(option('查看已挖路径', 0));
+      revisit.hidden = !data?.depth;
       revisit.replaceChildren(...rows);
       revisit.value = String(level);
-      outcrop.replaceChildren(option('地表裸露 ' + (data?.exposed || 0) + ' 格 · 选择采集', ''),
-        ...(data?.outcrops || []).map(o => option(o.label + ' ×' + o.count, o.key)));
-      outcrop.hidden = !data?.exposed;
-      if (mode.startsWith('out:') && !data?.outcrops.some(o => o.key === mode)) mode = 'down';
       if (mode === 'along' && !level) mode = 'down';
     }
 
@@ -258,7 +268,7 @@
       return stage;
     });
 
-    const targets = resources.concat([['dig','中央孔','stone','stone','pickaxe','', '物品']]).map(([key, title, tile, material, kind, item = 'minecraft:' + key, drop = title]) => {
+    function makeTarget([key, title, tile, material, kind, item = 'minecraft:' + key, drop = title], oreKey) {
       const card = node('div', 'mining-card');
       card.dataset.resource = key;
       const face = node('button', 'mining-target');
@@ -278,9 +288,16 @@
       if (key === 'log') card.append(wood);
       if (limited(key) && key !== 'dig') card.append(stock);
       card.append(tools);
-      if (key === 'dig') zone.append(outcrop, faces, revisit, card);
+      if (oreKey) {
+        card.dataset.face = oreKey;
+        face.dataset.ore = title.startsWith('贫瘠') ? 'small' : 'ore';
+        surface.style.color = {Coal:'#272327',Lignite:'#603926',Tin:'#d6edef',Copper:'#ed955b',
+          Nickel:'#dbd59e',Iron:'#d8a088'}[oreKey.replace(/^out:~?/,'')] || '#e8b970';
+        count.className = 'mine-stock';
+        tools.onchange = render;
+      } else if (key === 'dig') zone.append(faces, revisit, card);
       else grid.append(card);
-      const target = {caption, stock, face, image, cracks, count, tools, key, title, material, kind, item, drop};
+      const target = {card, oreKey, caption, stock, face, image, cracks, count, tools, key, title, material, kind, item, drop};
       target.paint = name => {
         if (target.tile === name) return;
         target.tile = name;
@@ -307,7 +324,9 @@
         if (!event.repeat) begin(target, event);
       };
       return target;
-    });
+    }
+    const targets = resources.map(row => makeTarget(row));
+    targets.push(makeTarget(['dig','中央孔','stone','stone','pickaxe','', '物品']));
 
     function hit(target, event) {
       const {clientX, clientY} = event;
@@ -340,15 +359,13 @@
       else if (wasLocked) status.textContent = '遭遇已结束，请重新按住方块采集。';
       wasLocked = inCombat();
       const frozen = !!active || pending || inCombat() || ctx.locked();
-      for (const el of [explore,history,more,reload,remove,down,along,revisit,outcrop,wood]) el.disabled = frozen;
+      for (const el of [explore,history,more,reload,remove,down,along,revisit,wood]) el.disabled = frozen;
       explore.disabled ||= latest == null;
       more.hidden = !before;
       remove.disabled ||= !region;
       history.hidden = !history.children.length;
       zone.hidden = !region;
-      info.textContent = pending ? '核对中…' : !region ? '探索寻找木材、甘蔗和黏土'
-        : (region.exhausted ? '矿脉已采尽 · ' : '') + '裸露 ' + region.exposed + ' 格'
-          + (region.outcrops.length ? ' · ' + region.outcrops.map(o => o.label + ' ×' + o.count).join('、') : '');
+      info.textContent = pending ? '核对中…' : !region ? '请先探索' : region.exhausted ? '矿脉已采尽' : '';
       const side = region?.along[level];
       down.textContent = region?.down ? '中央孔 ↓ ' + region.down : '孔底到头';
       along.textContent = side ? '沿层 → ' + side : '暂无侧面';
@@ -357,10 +374,8 @@
       revisit.disabled ||= !region?.depth;
       down.setAttribute('aria-pressed', String(mode === 'down'));
       along.setAttribute('aria-pressed', String(mode === 'along'));
-      outcrop.value = mode.startsWith('out:') ? mode : '';
-      const material = mode === 'down' ? region?.down : mode === 'along' ? side
-        : region?.outcrops.find(o => o.key === mode)?.label;
-      for (const t of targets) {
+      const material = mode === 'down' ? region?.down : side;
+      for (const t of [...targets, ...ores.values()]) {
         const {face, count, tools, kind} = t;
         const slots = matchingSlots(kind);
         const signature = JSON.stringify(slots.map(s => [s.index, s.stamp, s.label, s.durability]));
@@ -381,16 +396,22 @@
         }
         tools.hidden = !slots.length && !['bucket','pickaxe'].includes(kind);
         tools.disabled = !!active || !slots.length || ctx.locked() || inCombat();
-        face.disabled = inCombat();
+        face.disabled = inCombat() || ctx.locked() || (!!active && active.target !== t);
         if (limited(t.key)) face.disabled ||= !region || pending;
+        face.setAttribute('aria-pressed', String(active?.target === t));
+        if (t.oreKey) {
+          count.textContent = t.left ? '可采 ' + t.left : '已采完';
+          tools.disabled ||= !t.left || pending;
+          if (active?.target !== t) face.disabled ||= !t.left || !tools.value;
+          face.setAttribute('aria-label', '按住采集' + t.title + '，' + count.textContent);
+          continue;
+        }
         if (t.key === 'dig') {
           face.disabled ||= !material;
           t.caption.textContent = material || '此面已结束';
-          t.count.textContent = mode === 'along' ? '第 ' + level + ' 层' : mode === 'down'
-            ? '已下挖 ' + (region?.depth || 0) + ' 格' : '地表露头';
+          t.count.textContent = mode === 'along' ? '第 ' + level + ' 层' : '已下挖 ' + (region?.depth || 0) + ' 格';
           face.dataset.ore = !material || material === '石头' ? '' : material.startsWith('贫瘠') ? 'small' : 'ore';
           face.setAttribute('aria-label', '按住挖掘 ' + t.caption.textContent);
-          face.setAttribute('aria-pressed', String(active?.target === t));
           continue;
         }
         if (limited(t.key)) {
@@ -406,8 +427,9 @@
         }
         const total = (state.inventory?.slots || []).reduce((n, s) =>
           n + (s.index >= 0 && s.index < 36 && (s.meta || 0) === (t.key === 'log' ? Number(wood.value) : 0) && s.item?.toLowerCase() === t.item ? s.count : 0), 0);
-        count.textContent = (t.drop === t.title ? '背包' : t.drop) + ' × ' + total;
-        face.setAttribute('aria-pressed', String(active?.target === t));
+        count.textContent = total ? (t.drop === t.title ? '背包' : t.drop) + ' × ' + total
+          : t.drop === t.title ? '' : t.drop;
+        count.hidden = !count.textContent;
       }
     }
 
@@ -432,7 +454,7 @@
       cracks.hidden = true;
       face.dataset.aim = 'false';
       if (run.pointer != null && face.hasPointerCapture(run.pointer)) face.releasePointerCapture(run.pointer);
-      pendingStop = run.id ? cancel(run.id) : run.start;
+      pendingStop = state.suspended ? null : run.id ? cancel(run.id) : run.start;
       status.textContent = reason + (run.last ? " · " + run.last : " · " + drop + "入包 " + run.collected + " 件");
       render();
     }
@@ -483,6 +505,7 @@
           render();
         }
         if (active !== run) {
+          if (state.suspended) return;
           if (!run.id && result?.id) await cancel(result.id);
           else if (result?.completed > run.completed && run.player === state.player) await ctx.sync();
           return;
@@ -543,7 +566,7 @@
       const body = {type: 'mine.start', resource: key, seq:0};
       if (limited(key)) Object.assign(body, {region:region.number,revision:region.revision});
       if (key === 'log') body.wood = Number(wood.value);
-      if (key === 'dig') Object.assign(body, {face:mode, level});
+      if (key === 'dig') Object.assign(body, {face:target.oreKey || mode, level:target.oreKey ? 0 : level});
       if (slot) Object.assign(body, {toolSlot:slot.index, toolStamp:slot.stamp});
       status.textContent = '正在开始…';
       render();

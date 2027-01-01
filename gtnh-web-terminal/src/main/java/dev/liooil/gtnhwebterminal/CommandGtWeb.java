@@ -36,6 +36,7 @@ public final class CommandGtWeb extends CommandBase {
 
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
+        if (!runtime.available()) throw new CommandException("Web Terminal is not running");
         if (!sender.canCommandSenderUseCommand(2, getCommandName())) {
             throw new CommandException("You do not have permission to use /gtweb");
         }

@@ -160,7 +160,12 @@ public final class PlotClaims extends WorldSavedData {
     }
 
     static void stop() {
-        WorkshopTickets.stop();
+        try { WorkshopTickets.stop(); }
+        finally { discard(); }
+    }
+
+    static void discard() {
+        WorkshopTickets.discard();
         current = null;
         scope = null;
         ticks = 0;
@@ -168,10 +173,13 @@ public final class PlotClaims extends WorldSavedData {
 
     static void tick(MinecraftServer server) {
         WorldServer world = overworld(server);
-        PlotClaims data = ledger(world);
-        if (data == null || data.plots.isEmpty()) return;
+        PlotClaims data = ledger(world); // switching ledgers clears all previous ticket state
+        WorkshopTickets.checkServer(server);
+        // Keep saved requests intact while SU starts. Losing authority later still revokes them.
+        if (data == null || (ticks == 0 && WorkshopTickets.waiting())) return;
         // SU processes queued claims at START. Never force from callbacks or saved ticket data.
         ticks++;
+        if (data.plots.isEmpty()) return;
         int remainingLoads = 2; // Bound startup work even after a full workshop restart.
         for (Map.Entry<ChunkCoordIntPair, Claim> e : data.plots.entrySet()) {
             Claim c = e.getValue();
@@ -307,7 +315,7 @@ public final class PlotClaims extends WorldSavedData {
             row.addProperty("stamp",c.token());
             row.addProperty("created",c.created);
             row.addProperty("source","Terminal");
-            row.addProperty("issue",c.issue);
+            row.addProperty("issue",c.requested && WorkshopTickets.waiting() ? "等待本世界的领地数据" : c.issue);
             claims.add(row);
             if (running) root.addProperty("claimed",true);
         }

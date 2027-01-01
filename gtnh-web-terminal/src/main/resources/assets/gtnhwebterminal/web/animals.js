@@ -43,13 +43,13 @@
         return '<article><h4>'+label(target)+' · '+(target.age?'幼年，需两份诱饵':'成年')+'</h4>'+
           '<p>生命 '+target.hp+'　距离 '+d.distance+' 步　信任 '+d.trust+'</p>'+
           '<label>惊慌 '+d.fright+'/6 <progress max="6" value="'+d.fright+'"></progress></label>'+
-          '<p>潜行每步 +1，击中后退一步，三只以上成体护群时惊慌 +3，否则 +2。达到 6 逃跑。静候减 3，投饵可直接接近。受伤时不能捕获。</p>'+
-          (wait?'<b>下一步 · '+time(d.readyAt-d.ticks)+'</b>':'')+
+          '<p>惊慌达 6 逃跑，静候 −3。投饵可靠近，受伤后不可捕获。</p>'+
+          (wait?'<b>等待 · '+time(d.readyAt-d.ticks)+'</b>':'')+
           '<div>'+button('sneak','潜行一步',target.id,close||wait)+button('wait','静候 4 秒',target.id,!d.fright||wait)+button('leave','撤离',target.id)+'</div>'+
           select('feed','诱饵')+button('bait','投喂接近 ×1',target.id,wait)+
           button('capture',d.pen?'引入牧栏':'须先建栏',target.id,wait||!close||!d.pen||d.trust<(target.age?2:1))+
           select('hand','出手')+button('strike',close?'主动攻击':'隔步刺击 · 需木矛',target.id,wait||d.distance>1||!!target.age)+
-          '<p>攻击消耗所选工具耐久。空手伤害 1。背包留空，满包不结算。撤离后野外伤势逐渐恢复。</p></article>';
+          '<p>攻击消耗耐久，空手伤害 1。满包不结算。</p></article>';
       }
       const tabs=Object.keys(habitats).map(k=>'<button data-region="'+k+'" aria-pressed="'+(region===k)+'">'+habitats[k][1]+'</button>').join('');
       const h=d.herds[Object.keys(habitats).indexOf(region)], [name,place,clue]=habitats[region];
@@ -58,12 +58,12 @@
       return tabs+'<article><h4>'+name+'群 · '+group.length+'/6　成年 '+adults+' · 幼年 '+(group.length-adults)+'</h4>'+
         '<p>警觉 '+h.alarm+'/5 · '+(h.alarm?'每 30 秒降低一级，平静后恢复':group.length>=6?'已达承载量':
           (adults>=2?'预计新生 ':'预计邻区迁入 ')+time((adults>=2?3600:12000)-h.recovery))+'</p>'+
-        '<p>留两只成体恢复更快。先追踪，再选择伏击、诱捕或撤离。投饵可用甘蔗、麦种、小麦、胡萝卜。</p>'+
+        '<p>留两只成体恢复更快。饵料可用甘蔗、麦种、小麦或胡萝卜。</p>'+
         group.map(a=>'<section><b>'+label(a)+'</b> · '+(a.age?'幼年 '+time(a.age):'成年')+' · 生命 '+a.hp+
           '<div>'+button('track',d.readyAt>d.ticks?'整备中':'追踪',a.id,d.readyAt>d.ticks)+'</div></section>').join('')+'</article>';
     }
     function yard(d) {
-      if(!d.pen) return '<article><h4>搭建牧栏</h4><p>用四根原木建围栏、料槽、水槽和蛋箱。牧栏绑定工坊，不改动 MC 方块。去野外用甘蔗等诱饵引入动物。</p>'+
+      if(!d.pen) return '<article><h4>搭建牧栏</h4><p>消耗 4 根原木。牧栏绑定工坊，保留世界方块。</p>'+
         select('logs','原木')+button('build','建栏 · 同格原木 ×4')+'</article>';
       const animals=d.animals.filter(a=>a.penned), n=animals.length, mins=Math.floor(Math.min(d.food,d.water)/(n||1));
       const supply=!n?'等候引入动物':!d.fed?'暂停 · '+(d.food<n?'缺料 ':'')+(d.water<n?'缺水':''):
@@ -77,9 +77,9 @@
         '<p>成体 '+animals.filter(a=>!a.age).length+'　幼畜 '+animals.filter(a=>a.age).length+'　'+(n>=d.capacity?'满栏，产速减半':'每分钟每只耗 1 料、1 水')+'</p>'+
         '<p>上次补给 '+(d.cared?time(d.ticks-d.cared)+'前':'尚无')+' · '+(d.grass?'草场可恢复羊毛':'羊毛再生需地板局部 (7,7) 草方块')+'</p>'+
         select('feed','草料 '+d.food+'/96')+button('feed','补料 +12')+select('water','饮水 '+d.water+'/96')+button('water','一桶水 +24')+
-        '<p>甘蔗、小麦、麦种或胡萝卜均可。手动采集用陶桶装水。短缺暂停成长与生产，不饿死。</p>'+
+        '<p>饲料或水不足时暂停成长与生产。</p>'+
         '<div>蛋箱 '+d.eggs+'/16 '+button('collect','收蛋',0,!d.eggs)+button('incubate',d.hatch?'孵化 '+time(d.hatch):'留蛋孵化',0,!d.eggs||!!d.hatch)+'</div>'+
-        '<p>留蛋需两只成年鸡。配对消耗同格饲料 ×2，自动选另一只就绪成体。时间按供给充足的有效运行时间估算。</p>'+
+        '<p>留蛋需两只成年鸡。配对消耗同格饲料 ×2。</p>'+
         (animals.some(a=>a.species==='COW')?select('bucket','空铁桶'):'')+
         (animals.some(a=>a.species==='SHEEP')?select('shears','剪刀'):'')+
         animals.map(a=>{
@@ -94,7 +94,7 @@
         }).join('')+button('dismantle','拆除空栏',0,!!n||!!d.eggs||!!d.hatch)+'</article>';
     }
     function draw(){
-      message.textContent=error||data?.note||'选择一座运行中的工坊，建立个人野外记录。';
+      message.textContent=error||data?.note||'';
       if (!data) {body.innerHTML=button('refresh','重新读取');return;}
       const d=data;
       let html;
@@ -166,7 +166,6 @@
     };
     function suspend(){if(!active)return;active=false;generation++;clearTimeout(timer);pending=false;data=null;body.dataset.last='';body.replaceChildren();}
     return {
-      jump(next){mode=next;},
       render(){if(!active){active=true;message.textContent='读取牧场…';send('status');}else if(!pending)draw();},
       suspend,
       reset(){suspend();mode='wild';region='PIG';error='';Object.keys(picks).forEach(k=>delete picks[k]);}

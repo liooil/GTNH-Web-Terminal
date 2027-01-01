@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
@@ -37,6 +39,13 @@ import net.minecraft.server.management.ServerConfigurationManager;
 public final class AuthService {
 
     public static final String SESSION_COOKIE = "gtw_session";
+    static final String LOGIN_BUSY = "服务器正忙，请稍后重试。";
+    static final String LOGIN_UNAVAILABLE = "游戏暂停或服务不可用，请恢复后重新登录。";
+    private static final int PERMISSION_ATTEMPTS = 3;
+    private static final long PERMISSION_WAIT_MS = 3500L;
+    private static final long RETRY_DELAY_MS = 400L;
+    // Reuse authenticated requests. A visible terminal normally polls every 1.5 seconds.
+    private static final long ACTIVE_WINDOW_MS = 20_000L;
 
     private static final Pattern PLAYER_NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
     private static final String MS_DEVICE_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
@@ -68,6 +77,7 @@ public final class AuthService {
 
     public static final class PlayerSession {
 
+        final ServerTasks.Actions actions = new ServerTasks.Actions();
         public final String id;
         public final UUID uuid;
         public final String name;
@@ -75,6 +85,7 @@ public final class AuthService {
         public final boolean offline;
         public final long issuedAt;
         public final long expiresAt;
+        private volatile long lastSeenMillis;
 
         private PlayerSession(String id, UUID uuid, String name, boolean op, boolean offline, long issuedAt,
             long expiresAt) {
@@ -84,6 +95,7 @@ public final class AuthService {
             this.op = op;
             this.offline = offline;
             this.issuedAt = issuedAt;
+            this.lastSeenMillis = issuedAt;
             this.expiresAt = expiresAt;
         }
     }
@@ -136,6 +148,11 @@ public final class AuthService {
         }
     }
 
+    void clear() {
+        sessions.clear();
+        flows.clear();
+    }
+
     public JsonObject modeJson() {
         JsonObject json = new JsonObject();
         boolean online = runtime.server().isServerInOnlineMode();
@@ -169,11 +186,23 @@ public final class AuthService {
         if (sessionId == null || sessionId.isEmpty()) return null;
         PlayerSession session = sessions.get(sessionId);
         if (session == null) return null;
-        if (session.expiresAt <= System.currentTimeMillis()) {
-            sessions.remove(sessionId);
+        long now = System.currentTimeMillis();
+        if (session.expiresAt <= now) {
+            sessions.remove(sessionId, session);
             return null;
         }
+        session.lastSeenMillis = now;
         return session;
+    }
+
+    Map<UUID, String> activePlayers() {
+        long now = System.currentTimeMillis();
+        Map<UUID, String> active = new LinkedHashMap<>();
+        for (PlayerSession session : sessions.values()) {
+            if (session.expiresAt <= now) sessions.remove(session.id, session);
+            else if (now - session.lastSeenMillis < ACTIVE_WINDOW_MS) active.put(session.uuid, session.name);
+        }
+        return active;
     }
 
     public void logout(PlayerSession session) {
@@ -278,7 +307,13 @@ public final class AuthService {
             String accessToken = optString(json, "access_token");
             if (result.status == 200 && accessToken != null) {
                 GameProfile profile = completeMicrosoftLogin(accessToken);
-                Permissions permissions = checkPermissions(profile);
+                Permissions permissions;
+                try {
+                    permissions = checkPermissions(profile);
+                } catch (AuthProblem unavailable) {
+                    flows.remove(flowId); // A redeemed code cannot restart the permission check.
+                    throw unavailable;
+                }
                 if (!permissions.whitelisted) {
                     flows.remove(flowId);
                     throw new AuthProblem(403, "You are not white-listed on this server!");
@@ -394,20 +429,49 @@ public final class AuthService {
         return optString(first.getAsJsonObject(), "uhs");
     }
 
+    private void checkLoginWindow(ServerTasks.Status initial) throws AuthProblem {
+        // Even a pause followed by a quick resume replaces the status. Never carry a login across it.
+        if (initial.phase != ServerTasks.Phase.READY || runtime.tasks.status() != initial)
+            throw new AuthProblem(503, LOGIN_UNAVAILABLE);
+    }
+
     private Permissions checkPermissions(GameProfile profile) throws AuthProblem {
+        ServerTasks.Status initial = runtime.tasks.status();
+        long budget = PERMISSION_ATTEMPTS * PERMISSION_WAIT_MS + (PERMISSION_ATTEMPTS - 1) * RETRY_DELAY_MS;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budget);
         try {
-            return runtime.callOnServerThread(() -> {
-                ServerConfigurationManager manager = runtime.server().getConfigurationManager();
-                return new Permissions(manager.func_152607_e(profile), manager.func_152596_g(profile));
-            }, 2500L);
-        } catch (TimeoutException e) {
-            throw new AuthProblem(504, "Timed out checking Minecraft player permissions.");
+            for (int attempt = 0; attempt < PERMISSION_ATTEMPTS; attempt++) {
+                checkLoginWindow(initial);
+                long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remaining <= 0) break;
+                try {
+                    // Only the two read-only lookups may run again. Token exchange and session creation
+                    // stay outside this loop, even when a timed-out lookup had already started.
+                    Permissions result = runtime.callOnServerThread(() -> {
+                        ServerConfigurationManager manager = runtime.server().getConfigurationManager();
+                        return new Permissions(manager.func_152607_e(profile), manager.func_152596_g(profile));
+                    }, Math.min(PERMISSION_WAIT_MS, remaining));
+                    checkLoginWindow(initial);
+                    return result;
+                } catch (ServerTasks.Refused refused) {
+                    if (!"EXPIRED".equals(refused.code) && !"BUSY".equals(refused.code)) throw refused;
+                } catch (TimeoutException timeout) {
+                    // The lookup started but its result missed this attempt's deadline.
+                }
+                checkLoginWindow(initial);
+                if (attempt + 1 == PERMISSION_ATTEMPTS
+                    || deadline - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(RETRY_DELAY_MS)) break;
+                Thread.sleep(RETRY_DELAY_MS); // HTTP worker only, outside the tick and queue lock.
+            }
+            throw new AuthProblem(503, LOGIN_BUSY);
+        } catch (RejectedExecutionException e) {
+            throw new AuthProblem(503, LOGIN_UNAVAILABLE);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new AuthProblem(503, "Interrupted while checking Minecraft player permissions.");
+            throw new AuthProblem(503, "权限检查已中断，请重新登录。");
         } catch (ExecutionException e) {
             GtnhWebTerminal.LOG.error("Could not check Minecraft player permissions", e.getCause());
-            throw new AuthProblem(500, "Could not check Minecraft player permissions.");
+            throw new AuthProblem(500, "无法检查玩家权限，请稍后重试。");
         }
     }
 

@@ -24,8 +24,8 @@ window.Garden = (() => {
       if(!e)return '请刷新工坊以读取路线';
       const wait=e.ready-data.ticks;
       return '<article><h4>工坊外的足迹 · '+e.load+' / 16</h4>'+
-        '<p>首次查勘 15 秒。每趟可收 16 份，工具每份耗一点耐久。可提前返回，十秒后再出发。采后返程，留给林地五分钟恢复。满包时可先整理。</p>'+
-        '<p>雪坡、果林和浆果种源请点「种植」。田埂和野采共用出行机会。</p></article>'+
+        '<p>查勘 15 秒，每份消耗 1 耐久。采后恢复 5 分钟。</p>'+
+        '<p>田埂和野采共用出行机会。</p></article>'+
         e.routes.filter(r=>e.site<0||e.site===r.id).map(r=>{
           const list=tools(r.tool), label=r.tool==='axe'?'斧':'铲', remaining=16-e.load;
           const source=['宏伟之木','银树','流沙','竹'][r.id];
@@ -55,9 +55,9 @@ window.Garden = (() => {
         (c.seconds?esc(c.plant)+' · 库存 '+slots(c.plant).reduce((v,s)=>v+s.count,0)+' · '+c.seconds+' 秒成熟':'雪坡往返 60 秒，带回 4 个雪球')+
         '</p>'+(g.trip?btn('gather','领取'+esc(find(g.trip).label)+' · '+time(g.returnAt-data.ticks),0,g.returnAt>data.ticks)+btn('cancel','放弃本趟'):
           crop==='APPLE'?'橡树苗和苹果可在厨房查询嫁接配方。':btn('survey',wait>0?'生境恢复 '+time(wait):'寻找'+esc(c.label)+(c.seconds?'种源 · 30 秒':''),0,wait>0))+
-        '<p>收取后三分钟可再找。先采泥土开床，选上方品种播种。胡萝卜、小麦和麦种可送往牧场。</p></article>'+
+        '<p>采集后恢复 3 分钟。</p></article>'+
         '<article><h4>工坊 '+data.cx+' / '+data.cz+' · 光照 '+g.light+'/15 · 储水 '+g.water+'/48</h4>'+
-        cost('fill','补一桶水 +24',0,'water')+'<p>每分钟集露一份，最多存六份。每份浇灌 120 秒，光照低于 9 暂停。时长只计运行时间。</p></article>'+
+        cost('fill','补一桶水 +24',0,'water')+'<p>每分钟集露 1 份，上限 6 份。每份浇灌 120 秒，光照低于 9 暂停。</p></article>'+
         '<div class="g-beds">'+g.beds.map((b,i)=>{
           const x=b&&find(b.crop);
           let html='<article><h4>床 '+(i+1)+' · '+(x?esc(x.label):b?'待播种':'未开垦')+'</h4>';
@@ -81,12 +81,12 @@ window.Garden = (() => {
     function kitchen() {
       if (!menu) return '读取注册菜谱…';
       let h='<article><h4>备料台 · '+(menu.bench?'工作台已就绪':'随身合成')+'</h4>'+
-        '<p>先选菜谱，核对材料后做一批。只展示已索引的注册配方。合成会动用留种和饲料，器皿按配方返还或磨损。</p>'+
+        '<p>合成可能消耗留种和饲料，器皿按配方返还或磨损。</p>'+
         menu.dishes.map(d=>btn('plan',name(d),d.key)).join('');
       if (plan) h+='<section><h4>'+name(plan.output)+'</h4>'+plan.steps.map(s=>'<p>'+esc(s.station)+' ×'+s.times+' · '+
         s.inputs.filter(Boolean).map(i=>name(i)+(i.alternatives?' (可替换)':'')).join(' + ')+' → '+name(s.output)+'</p>').join('')+
-        (plan.ready?btn('cook','确认制作这一批'):'<p>'+esc(plan.reason)+' '+plan.missing.map(i=>'<button type="button" data-source="'+esc(i.item)+'">查来源 · '+name(i)+'</button>').join(' ')+'</p>')+'</section>';
-      h+='</article><article><h4>普通炉 · 原料与燃料各放一件</h4><p>试试马铃薯、葡萄、生肉或淡水。先查淡水配方，若本服支持，再烧陶桶、取水、制淡水、烧水泡茶。以菜单和炉方实际匹配为准。</p>';
+        (plan.ready?btn('cook','确认制作这一批'):'<p>'+esc(plan.reason)+' '+plan.missing.map(name).join('、')+'</p>')+'</section>';
+      h+='</article><article><h4>普通炉 · 原料与燃料各放一件</h4>';
       return h+(furnace().map((f,i)=>{
         const rows=menu.heat.map(row=>{
           const s=bag().find(x=>x.index===row.slot&&x.stamp===row.stamp);
@@ -100,12 +100,12 @@ window.Garden = (() => {
     function table() {
       const v=state.inventory?.hunt;
       return '<article><h4>餐桌 · '+(v?'饱食 '+v.food+'/20 · 饱和 '+Number(v.saturation).toFixed(1)+' · 生命 '+v.health:'等待身体同步')+'</h4>'+
-        '<p>每次消耗一件，与冒险共用食物历史。轮换食材可减少重复进食的收益衰减。特殊效果未适配时会保留食物。</p>'+
+        '<p>每次消耗 1 件，与冒险共用进食记录。重复进食收益递减。</p>'+
         (bag().filter(s=>s.food).map(s=>{
           const p=menu?.nutrition?.[s.index], info=p?.stamp===s.stamp?p:null;
           return btn('eat',name(s)+(info?.reason?' · '+esc(info.reason):s.canEat===false?' · 已饱':
             (info?' · 饱食 +'+info.food+' / 饱和 +'+info.sat.toFixed(1):'')+' · 吃一份'),s.index,!v||s.canEat===false||!!info?.reason);
-        }).join('')||'背包中暂无食物。试着收获胡萝卜或烤马铃薯。')+'</article>';
+        }).join('')||'背包中暂无食物。')+'</article>';
     }
     function draw() {
       if (!active) return;
@@ -196,8 +196,7 @@ window.Garden = (() => {
       run(op,b.dataset.id);
     };
     function suspend(){active=false;generation++;busy=false;clearTimeout(timer);data=menu=plan=null;root.replaceChildren();}
-    return {jump(next){if(!busy){mode=next;plan=null;if(active)run('read');}},
-      render(){if(!active){active=true;draw();run('read');}else if(!busy)draw();},suspend,
+    return {render(){if(!active){active=true;draw();run('read');}else if(!busy)draw();},suspend,
       reset(){suspend();crop='CARROT';mode='farm';message='';}};
   }
   return {mount};

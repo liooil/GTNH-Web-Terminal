@@ -47,7 +47,8 @@ it.skipIf(!jdk || !existsSync(plate) || !existsSync(forge) || !existsSync(cls + 
       public static final net.minecraft.util.RegistryNamespaced itemRegistry = new net.minecraft.util.RegistryNamespaced();
       public final cpw.mods.fml.common.registry.RegistryDelegate<Item> delegate =
           new cpw.mods.fml.common.registry.RegistryDelegate.Delegate<>(this, Item.class);
-      public static int getIdFromItem(Item item) { return itemRegistry.getIDForObject(item); }
+      public static int idReads;
+      public static int getIdFromItem(Item item) { idReads++; return itemRegistry.getIDForObject(item); }
       public int getDamage(ItemStack stack) { return stack.itemDamage; }
       public void setDamage(ItemStack stack, int meta) { stack.itemDamage = meta; }
       public int getItemStackLimit(ItemStack stack) { return 64; }
@@ -77,6 +78,20 @@ it.skipIf(!jdk || !existsSync(plate) || !existsSync(forge) || !existsSync(cls + 
     ` + matcher);
     stub('gregtech.api.util', 'GTUtility', 'public static ItemStack updateItemStack(ItemStack s) { return s; }');
     stub('gregtech.api.util', 'GTModHandler', 'public static boolean isElectricItem(ItemStack s) { return false; }');
+    stub('gregtech.api.recipe', 'RecipeMaps', `
+      public static final RecipeMaps maceratorRecipes = new RecipeMaps();
+      public java.util.List<gregtech.api.util.GTRecipe> getAllRecipes() { return java.util.Collections.emptyList(); }
+      public gregtech.api.recipe.RecipeCategory getDefaultRecipeCategory() { throw new AssertionError(); }
+    `);
+    stub('net.minecraft.item.crafting', 'FurnaceRecipes', `
+      public static FurnaceRecipes smelting() { return new FurnaceRecipes(); }
+      public java.util.Map<ItemStack,ItemStack> getSmeltingList() { return java.util.Collections.emptyMap(); }
+    `);
+    stub('dev.liooil.gtnhwebterminal', 'GtnhWebTerminal', `
+      public static final GtnhWebTerminal LOG = new GtnhWebTerminal();
+      public void info(String msg, Object... args) { System.out.println(msg + java.util.Arrays.toString(args)); }
+      public void warn(String msg, Throwable t) { throw new AssertionError(msg, t); }
+    `);
     stub('gregtech.api.util', 'GTOreDictUnificator', `
       public static ItemStack get_nocopy(boolean flag, ItemStack s) { return s; }
       public static boolean isInputStackEqual(ItemStack a, ItemStack b) { throw new AssertionError(); }
@@ -85,7 +100,11 @@ it.skipIf(!jdk || !existsSync(plate) || !existsSync(forge) || !existsSync(cls + 
       { cwd: out, encoding: 'utf8', windowsHide: true, timeout: 25000 });
     run('javac', ['-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', out, ...doubles,
       sources + '/RecipeBook.java', sources + '/CraftCenter.java',
-      sources + '/SlotStamp.java', resolve('tests/java/PaperRegression.java')]);
+      sources + '/SlotStamp.java', resolve('tests/java/PaperRegression.java'), resolve('tests/java/CraftColdStart.java')]);
+    const cold = run('java', ['-ea', '-cp', cp, 'dev.liooil.gtnhwebterminal.CraftColdStart',
+      process.env.GTWEB_CRAFT_BENCH_ROWS || '150']);
+    if (process.env.GTWEB_CRAFT_BENCH_ROWS) console.log(cold);
+    expect(cold).toContain('PASS craft catalog');
     const source = readFileSync(plate, 'utf8').split('if (aMaterial == Materials.Paper)')[1];
     const amount = source.match(/GTUtility\.copyAmount\((\d+), aStack\)/)[1];
     for (const count of [amount, '5']) { // Also prove a changed native output is never clamped to two.

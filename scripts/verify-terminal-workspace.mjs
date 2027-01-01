@@ -32,6 +32,7 @@ try{
       return route.fulfill({status:body?200:404,contentType:'image/png',body});
     }
     if(path==='/api/v1/me')return json({authenticated:true,player});
+    if(path==='/api/v1/chat')return json({actor:player,result:{seq:0,messages:[]}});
     if(path==='/api/v1/player/inventory')return json({inventory});
     if(path==='/api/v1/snapshot')return json(snapshot);
     if(path==='/api/v1/actions'){
@@ -79,6 +80,7 @@ try{
   assert.equal(pixels, 16*16*16 + 2*64*64 + 2*128*64);
   console.log('Native atlas RGBA pixels matched:', pixels);
   await p.click('#select3d');
+  await p.click('[data-work=Inspect]');
   assert.match(await p.innerText('#machines'),/240 \/ 1,024 EU/);
   assert.match(await p.innerText('#machines'),/3 \/ 20 ticks/);
   await p.click('[data-act=setWorking]');
@@ -86,6 +88,7 @@ try{
   assert.match(await p.innerText('#machines'),/恢复工作/);
   await p.click('[data-act=setWorking]');
   await p.waitForSelector('[data-act=setWorking]:enabled');
+  await p.click('[data-work=Factory]');
   await p.selectOption('#dimension3d','-1');
   assert.equal(await p.evaluate(()=>state.view3d.getDimension()),-1);
   await p.click('.view3d-label');
@@ -93,6 +96,7 @@ try{
   await p.selectOption('#machinePick','kiln');
   assert.equal(await p.evaluate(()=>state.view3d.getDimension()),0);
   assert.match(await p.innerText('#workFurnace'),/40 \/ 200 ticks/);
+  await p.click('[data-work=Factory]');
   await p.click('#transfer3d');
   await p.selectOption('#transferFrom','mill'); await p.selectOption('#transferSlot','2:stack-1');
   await p.click('[data-node-id=box]');
@@ -100,7 +104,7 @@ try{
   await p.fill('#transferCount','1');
   await p.click('#sendStack');
   await p.waitForFunction(()=>!state.busy);
-  assert.deepEqual(actions,[{type:'mine.list'},{type:'machine.setWorking',node:'mill',expectedWorking:true,working:false},{type:'machine.setWorking',node:'mill',expectedWorking:false,working:true},{type:'inventory.move',from:'mill',fromSlot:2,expectedFrom:'stack-1',to:'box',count:1}]);
+  assert.deepEqual(actions,[{type:'machine.setWorking',node:'mill',expectedWorking:true,working:false},{type:'machine.setWorking',node:'mill',expectedWorking:false,working:true},{type:'inventory.move',from:'mill',fromSlot:2,expectedFrom:'stack-1',to:'box',count:1}]);
   assert.deepEqual(errors,[]);
   for (const allMissing of [false,true]) {
     degraded = true;

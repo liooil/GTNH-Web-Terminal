@@ -80,7 +80,7 @@ jobs:
           body: |
             GTNH Web Terminal v${{ steps.version.outputs.value }}
 
-            Server-side Forge 1.7.10 mod JAR (GTNH 2.9.3 / Forge 10.13.4.1614). Put the JAR into the dedicated server `mods/` folder; Minecraft clients install nothing. The web UI is embedded in the JAR and is served on the configured HTTP port (default `127.0.0.1:8765`). No third-party textures or translations are bundled: they are read at runtime from the server's installed modpack, with self-drawn fallbacks.
+            Host-side Forge 1.7.10 mod JAR (GTNH 2.9.3 / Forge 10.13.4.1614). Install the JAR in `mods/` on the dedicated server or single-player host. Joining clients need no extra mod. The web UI is embedded in the JAR and is served on the configured HTTP port (default `127.0.0.1:8765`). No third-party textures or translations are bundled: they are read at runtime from the server's installed modpack, with self-drawn fallbacks.
 
             - Commit: `${{ github.sha }}`
             - Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

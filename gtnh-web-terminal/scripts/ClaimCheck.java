@@ -32,19 +32,6 @@ public class ClaimCheck {
         return snapshot().getAsJsonArray("claims").get(0).getAsJsonObject().get("stamp").getAsString();
     }
     public static void main(String[] args) throws Exception {
-        WorldServer prefs = new WorldServer();
-        assert GuidePreferences.read(prefs,owner).isEmpty() && prefs.saved == null;
-        try { GuidePreferences.save(prefs,owner,"wild:2"); throw new AssertionError(); }
-        catch (ServerActions.ActionProblem expected) { assert prefs.saved == null; }
-        GuidePreferences.save(prefs,owner,"wild:0");
-        NBTTagCompound serialized = new NBTTagCompound();
-        prefs.saved.writeToNBT(serialized);
-        prefs.saved = new GuidePreferences("roundtrip");
-        prefs.saved.readFromNBT(serialized);
-        assert GuidePreferences.read(prefs,owner).equals("wild:0");
-        assert GuidePreferences.read(prefs,UUID.randomUUID()).isEmpty();
-        assert GuidePreferences.read(w,owner).isEmpty();
-        assert prefs.loads == 0 && prefs.tickets.isEmpty();
         WorkshopTickets.install();
         for(int i=0;i<1300;i++) PlotClaims.tick(server);
         assert !PlotClaims.claimed(server,owner) && w.tickets.isEmpty() && w.loads==0 && PlatformSite.checked==0;
@@ -79,8 +66,15 @@ public class ClaimCheck {
         assert w.tickets.isEmpty();
         assert new WorkshopTickets().ticketsLoaded(List.of(new ForgeChunkManager.Ticket()),w,1).isEmpty();
         w.saved=new PlotClaims("reload"); w.saved.readFromNBT(saved);
+        NativeClaims.loading=true;
+        PlotClaims.tick(server);
+        assert w.tickets.isEmpty() && !PlotClaims.claimed(server,owner);
+        apply(action("resume",1,stamp()),false);
+        assert w.tickets.isEmpty();
+        NativeClaims.loading=false;
         PlotClaims.tick(server);
         assert w.tickets.size()==2 && PlotClaims.owns(w,owner,1,0);
+        System.out.println("PASS deferred SU startup denies tickets without losing saved workshop requests");
         apply(action("release",1,stamp()),true);
         assert !PlotClaims.owns(w,owner,1,0) && w.tickets.size()==1;
         NativeClaims.conflict=true;
@@ -118,7 +112,8 @@ public class ClaimCheck {
     }
 }
 class NativeClaims {
-    static boolean conflict; static int probes;
+    static boolean conflict, loading; static int probes;
+    static boolean initializing(MinecraftServer server){return loading;}
     static boolean clear(ChunkCoordIntPair pos){probes++;return !conflict;}
 }
 class PlatformSite {

@@ -726,6 +726,37 @@ public final class PlayerInventoryAccess {
     }
 
     private static final String PENDING = "GTWebQuestPending";
+    private static final String HOST_RECEIPT = "GTWebHostQuest";
+
+    // An integrated owner reloads from level.dat before playerdata. Keep one durable high-water mark
+    // outside both files. Never try to decide an ambiguous BQ transaction by replaying it.
+    private static Path hostReceipt(MinecraftServer server, Handle h) throws ServerActions.ActionProblem {
+        if (!h.online || server.isDedicatedServer() || !h.name.equals(server.getServerOwner())) return null;
+        return playerDataFile(server, h.uuid).toPath().resolveSibling(h.uuid + ".gtweb-quest");
+    }
+
+    static void checkHostReceipt(MinecraftServer server, Handle h) throws ServerActions.ActionProblem {
+        Path marker = hostReceipt(server, h);
+        if (marker == null || Files.notExists(marker)) return;
+        String loaded = h.onlinePlayer.getEntityData().getCompoundTag("PlayerPersisted").getString(HOST_RECEIPT);
+        try {
+            if (!loaded.isEmpty() && Files.size(marker) <= 512
+                && loaded.equals(new String(Files.readAllBytes(marker), StandardCharsets.UTF_8))) return;
+        } catch (IOException unreadable) {
+            throw new ServerActions.ActionProblem(500, "房主任务凭据读取失败，请核对存档");
+        }
+        throw new ServerActions.ActionProblem(409, "房主任务凭据与已加载背包不一致，请核对世界、玩家与任务存档");
+    }
+
+    private static void recordIntent(Path marker, String token) throws IOException {
+        Files.createDirectories(marker.getParent());
+        Path temporary = marker.resolveSibling(marker.getFileName() + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(temporary.toFile())) {
+            out.write(token.getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        Files.move(temporary, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
 
     static NBTTagCompound experienceOf(Handle h) {
         NBTTagCompound xp = new NBTTagCompound();
@@ -745,6 +776,7 @@ public final class PlayerInventoryAccess {
     static void questCommit(MinecraftServer server, Handle h, ItemStack[] before, ItemStack[] next,
         NBTTagCompound xp, int levels, int points, String reason, boolean payout) throws ServerActions.ActionProblem {
         if (questPending(h)) throw new ServerActions.ActionProblem(409, "上次任务交易待核对");
+        checkHostReceipt(server, h);
         NBTTagCompound reward = (NBTTagCompound) xp.copy();
         QuestRules.experience(reward, levels, points);
         ItemStack[] result = new ItemStack[MAIN_SIZE];
@@ -784,6 +816,7 @@ public final class PlayerInventoryAccess {
         validateQuest(server, h, before);
         EntityPlayerMP player = h.onlinePlayer;
         File file = h.online ? playerDataFile(server, h.uuid) : h.offlineFile;
+        Path marker = hostReceipt(server, h);
         try {
             NBTTagCompound snapshot = h.offlineTag;
             if (h.online) {
@@ -797,6 +830,7 @@ public final class PlayerInventoryAccess {
                 if (!h.trade.equals(persisted.getCompoundTag(PENDING).getString("token")))
                     throw new ServerActions.ActionProblem(409, "任务交易已变化");
                 persisted.removeTag(PENDING);
+                if (marker != null) persisted.setString(HOST_RECEIPT, h.trade);
             } else {
                 if (persisted.hasKey(PENDING)) throw new ServerActions.ActionProblem(409, "任务交易待核对");
                 NBTTagCompound receipt = new NBTTagCompound();
@@ -820,6 +854,7 @@ public final class PlayerInventoryAccess {
             validateQuest(server, h, before);
             if (!h.online && !h.offlineTag.equals(readNbt(file, h.uuid)))
                 throw new ServerActions.ActionProblem(409, "玩家数据已变化");
+            if (marker != null && token != null) recordIntent(marker, token);
             writeNbt(file, root, h.uuid);
             h.trade = token;
             if (!h.online) h.offlineTag = root;
@@ -828,8 +863,10 @@ public final class PlayerInventoryAccess {
             if (h.online) {
                 NBTTagCompound live = player.getEntityData();
                 NBTTagCompound data = live.getCompoundTag("PlayerPersisted");
-                if (token == null) data.removeTag(PENDING);
-                else data.setTag(PENDING, persisted.getTag(PENDING));
+                if (token == null) {
+                    data.removeTag(PENDING);
+                    if (marker != null) data.setString(HOST_RECEIPT, persisted.getString(HOST_RECEIPT));
+                } else data.setTag(PENDING, persisted.getTag(PENDING));
                 live.setTag("PlayerPersisted", data);
                 player.experienceLevel = xp.getInteger("XpLevel");
                 player.experienceTotal = xp.getInteger("XpTotal");

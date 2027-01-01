@@ -6,7 +6,7 @@
 .craft-search input,.craft-results,.craft-target{flex:1}
 .craft-pages{margin:8px 0}
 .craft-pages button{font:16px var(--mono);padding:4px 10px}
-.craft-notice,.craft-pages,.craft-bench,.craft-legend,.craft-meta,.craft-guide{color:var(--muted);font-size:12px}
+.craft-notice,.craft-pages,.craft-bench,.craft-legend,.craft-meta,.craft-note{color:var(--muted);font-size:12px}
 .craft-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:6px;max-height:330px;overflow:auto;padding:3px}
 .craft-choice,.craft-ingredient{display:flex;gap:5px;align-items:center;text-align:left;line-height:1.3}
 .craft-center .craft-choice{background:var(--well);min-height:42px;border-color:var(--line)}

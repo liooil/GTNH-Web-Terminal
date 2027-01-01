@@ -36,7 +36,9 @@ try:
         assert jar.testzip() is None
         prefix = "dev/liooil/gtnhwebterminal/"
         removed = set(previous.namelist()) - set(jar.namelist())
-        assert removed == {prefix + "PlatformGuard.class"}, removed
+        retired = {prefix + "GuidePreferences.class", "assets/gtnhwebterminal/web/guide.js"}
+        assert removed == {prefix + "PlatformGuard.class"} | retired.intersection(previous.namelist()), removed
+        assert retired.isdisjoint(jar.namelist())
         classes = [p for p in jar.namelist() if p.endswith(".class")]
         for name in classes:
             raw = jar.read(name)
@@ -70,8 +72,7 @@ try:
     records = [json.loads(p.read_bytes()) for p in mines.glob("*/*.json")]
     assert all(d["format"] == 1 and (d.get("removed") or d.get("shaft") is not None) for d in records)
     print("empty ticket lists", len(tickets), "mines", len(records), "removed", sum(bool(d.get("removed")) for d in records))
-    for path in [world / "gtnhwebterminal-ranches", world / "gtnhwebterminal-battles",
-                 world / "data/gtnhwebterminal_guide.dat"]:
+    for path in [world / "gtnhwebterminal-ranches", world / "gtnhwebterminal-battles"]:
         assert not path.exists(), "Recheck new state: " + path.name
     for script, flag, source in [("foundations-offline", "--migration", world), ("quest-offline", "--preflight", pack)]:
         subprocess.run(["node", str(base / "scripts" / (script + ".cjs")), flag, str(source)], cwd=base, check=True)

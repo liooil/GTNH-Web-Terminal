@@ -4,7 +4,13 @@ beforeEach(async () => {
   vi.stubGlobal("document", {createElement: () => new El("unknown")});
   await import("../gtnh-web-terminal/src/main/resources/assets/gtnhwebterminal/web/hunt.js");
 });
-afterEach(() => vi.unstubAllGlobals());
+const panels = new Set();
+afterEach(() => {
+  // Cancel hunt.status polling before removing the DOM it observes.
+  for (const panel of panels) panel.reset();
+  panels.clear();
+  vi.unstubAllGlobals();
+});
 class El {
   constructor(tag) { this.tagName=tag; this.className=""; this.textContent=""; this.children=[]; this.dataset={}; this.hidden=false; this.disabled=false; this.value=""; this.attrs={}; }
   setAttribute(k,v) { this.attrs[k]=v; }
@@ -23,6 +29,7 @@ function setup(patch={}) {
   const inventory={uuid:"u",source:"playerdata",heldSlot:8,slots:[{index:0,stamp:"tool-a",label:"剑",count:1,attack:5,reach:1}],hunt:h};
   const action=vi.fn().mockResolvedValue({}),sync=vi.fn().mockResolvedValue(),locked=vi.fn(()=>false);
   const root=new El("root"); const panel=window.Hunt.mount({root,state:{player:{name:"a"},inventory},action,sync,locked});
+  panels.add(panel);
   panel.render();
   return {h,inventory,action,sync,locked,panel,root,btn:name=>find(root,name)};
 }

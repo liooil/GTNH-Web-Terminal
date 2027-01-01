@@ -39,6 +39,7 @@ public final class PaperRegression {
             JsonObject s = e.getAsJsonObject();
             assert s.get("key").getAsString().equals("minecraft:reeds@0") && s.get("count").getAsInt() == 1 : s;
         }
+        assert plan.get("runs").getAsInt() == times && plan.get("perRun").getAsInt() * times == count;
         assert plan.getAsJsonObject("output").get("count").getAsInt() == count : plan;
     }
 
@@ -47,6 +48,10 @@ public final class PaperRegression {
 
     // Inject only the crafting index. Full preload also reads GT machine maps, which need FML.
     private static JsonObject request(RecipeBook book, BackpackTxn bag, String stamp) throws Exception {
+        return request(book, bag, 1, stamp);
+    }
+
+    private static JsonObject request(RecipeBook book, BackpackTxn bag, int runs, String stamp) throws Exception {
         var field = RecipeBook.class.getDeclaredField("index");
         field.setAccessible(true);
         field.set(null, book);
@@ -54,15 +59,19 @@ public final class PaperRegression {
         JsonObject request = new JsonObject();
         request.addProperty("type", stamp == null ? "craft.plan" : "craft.execute");
         request.addProperty("key", KEY);
-        request.addProperty("count", 2);
+        request.addProperty("count", runs);
         if (stamp != null) request.addProperty("planStamp", stamp);
         return CraftCenter.run(SERVER, request, USER, "fixture");
     }
 
     private static void rejectStamp(RecipeBook book, BackpackTxn bag, String stamp, String reason) throws Exception {
+        rejectStamp(book, bag, 1, stamp, reason);
+    }
+
+    private static void rejectStamp(RecipeBook book, BackpackTxn bag, int runs, String stamp, String reason) throws Exception {
         int events = QuestEvents.crafted;
         try {
-            request(book, bag, stamp);
+            request(book, bag, runs, stamp);
             throw new AssertionError("Accepted stale plan");
         } catch (ServerActions.ActionProblem e) {
             assert e.status == 409 && e.getMessage().contains(reason) : e;
@@ -108,35 +117,62 @@ public final class PaperRegression {
         assert use.get("width").getAsInt() == 3 && use.get("height").getAsInt() == 1 && !use.has("webOnly");
         assert use.getAsJsonArray("outputs").get(0).getAsJsonObject().get("item").getAsString().equals("minecraft:paper");
 
-        JsonObject blocked = plan(book, bag, false, 2, false);
+        JsonObject blocked = plan(book, bag, false, 1, false);
         checkRow(blocked, yield, 1);
         assert !blocked.get("ready").getAsBoolean() && blocked.get("reason").getAsString().contains("工作台");
         try {
-            plan(book, bag, false, 2, true);
+            plan(book, bag, false, 1, true);
             throw new AssertionError("Crafted without bench");
         } catch (ServerActions.ActionProblem e) {
             assert e.status == 409 && e.getMessage().contains("工作台");
         }
-        JsonObject preview = plan(book, bag, true, 2, false);
+        JsonObject preview = plan(book, bag, true, 1, false);
         checkRow(preview, yield, 1);
         assert preview.get("ready").getAsBoolean() && !bag.committed && bag.slots[0].stackSize == 20;
-        checkRow(plan(book, bag, true, 2, true), yield, 1);
+        checkRow(plan(book, bag, true, 1, true), yield, 1);
         assert bag.committed && bag.slots[0].stackSize == 17;
         assert bag.slots[1].getItem() == Items.clay_ball && bag.slots[1].stackSize == 48;
         assert bag.slots[2].getItem() == Items.paper && bag.slots[2].stackSize == yield;
         BackpackTxn exact = new BackpackTxn(3);
-        checkRow(plan(book, exact, true, 2, true), yield, 1);
+        checkRow(plan(book, exact, true, 1, true), yield, 1);
         assert exact.slots[0].getItem() == Items.paper && exact.slots[0].stackSize == yield;
         BackpackTxn batch = new BackpackTxn(20);
-        checkRow(plan(book, batch, true, yield + 1, true), 2 * yield, 2);
+        checkRow(plan(book, batch, true, 2, true), 2 * yield, 2);
         assert batch.slots[0].stackSize == 14;
         BackpackTxn shortBag = new BackpackTxn(2);
         try {
-            plan(book, shortBag, true, 2, true);
+            plan(book, shortBag, true, 1, true);
             throw new AssertionError("Crafted with only two reeds");
         } catch (ServerActions.ActionProblem e) {
             assert e.status == 409 && !shortBag.committed && shortBag.slots[0].stackSize == 2;
         }
+
+        // A second click needs a new preview of the committed slots, including the first output.
+        BackpackTxn first = new BackpackTxn(12);
+        for (int runs : new int[] {0, 65}) {
+            try {
+                request(book, first, runs, null);
+                throw new AssertionError("Out-of-range runs");
+            } catch (ServerActions.ActionProblem e) {
+                assert e.status == 400 && e.getMessage().contains("合成次数") && !first.committed;
+            }
+        }
+        String wrongCount = request(book, first, 1, null).get("planStamp").getAsString();
+        rejectStamp(book, first, 2, wrongCount, "背包或配方已变化");
+        assert amount(first, Items.reeds) == 12;
+        String firstStamp = request(book, first, 2, null).get("planStamp").getAsString();
+        assert request(book, first, 2, firstStamp).get("executed").getAsBoolean();
+        assert first.committed && amount(first, Items.reeds) == 6 && amount(first, Items.paper) == 2 * yield;
+        BackpackTxn second = new BackpackTxn(0);
+        System.arraycopy(first.slots, 0, second.slots, 0, first.slots.length);
+        String secondStamp = request(book, second, 2, null).get("planStamp").getAsString();
+        assert !firstStamp.equals(secondStamp);
+        rejectStamp(book, second, 2, firstStamp, "背包或配方已变化");
+        assert request(book, second, 2, secondStamp).get("executed").getAsBoolean();
+        assert second.committed && amount(second, Items.reeds) == 0 && amount(second, Items.paper) == 4 * yield;
+        JsonObject depleted = request(book, second, 2, null);
+        assert !depleted.get("ready").getAsBoolean() && !depleted.has("planStamp");
+        assert depleted.getAsJsonArray("missing").get(0).getAsJsonObject().get("count").getAsInt() == 6;
 
         // Exact keys precede wildcard rows in the paged uses lookup.
         manager.recipes = new ArrayList<>();
@@ -150,7 +186,7 @@ public final class PaperRegression {
         assert page.get("more").getAsBoolean();
         assert paged.query(bag.slots[0], true, page.get("nextOffset").getAsInt()).get("recipes").equals(uses);
 
-        manager.recipes = Arrays.asList(pulp, cane);
+        manager.recipes = Arrays.asList(cane, pulp);
         RecipeBook unchanged = new RecipeBook();
         unchanged.indexCrafting();
         assert unchanged.crafting.entries.get(KEY).size() == 2;
@@ -160,8 +196,22 @@ public final class PaperRegression {
         BackpackTxn both = new BackpackTxn(2);
         both.slots[2] = new ItemStack(wood, 8, 2809);
         both.slots[3] = new ItemStack(Items.water_bucket);
-        JsonObject woodPlan = plan(unchanged, both, true, 2, false);
+        JsonObject woodPlan = plan(unchanged, both, true, 1, false);
         assert woodPlan.get("ready").getAsBoolean() && woodPlan.toString().contains("water_bucket") : woodPlan;
+
+        // One cane run is possible, but only the second row can complete both runs.
+        // Its yield is two even when the first registered recipe makes five.
+        BackpackTxn alternate = new BackpackTxn(3);
+        alternate.slots[2] = new ItemStack(wood, 16, 2809);
+        alternate.slots[3] = new ItemStack(Items.water_bucket);
+        alternate.slots[4] = new ItemStack(Items.water_bucket);
+        JsonObject two = request(unchanged, alternate, 2, null);
+        assert two.get("ready").getAsBoolean() && two.get("perRun").getAsInt() == 2 : two;
+        assert two.getAsJsonObject("output").get("count").getAsInt() == 4 : two;
+        assert two.getAsJsonArray("steps").size() == 1 && !two.toString().contains("minecraft:reeds");
+        request(unchanged, alternate, 2, two.get("planStamp").getAsString());
+        assert alternate.committed && amount(alternate, Items.reeds) == 3 && amount(alternate, wood) == 0;
+        assert amount(alternate, Items.bucket) == 2 && amount(alternate, Items.paper) == 4;
 
         // Exercise the public action path. A stale index cannot rescue a removed object.
         BackpackTxn pending = new BackpackTxn(20);
@@ -183,12 +233,12 @@ public final class PaperRegression {
             assert manager.getRecipeList().equals(Collections.singletonList(pulp));
             assert late.crafting.entries.get(KEY).size() == 1 && late.crafting.entries.get(KEY).get(0).recipe == pulp;
             assert late.query(pending.slots[0], true, 0).getAsJsonArray("recipes").size() == 0;
-            JsonObject broken = plan(late, pending, true, 2, false);
+            JsonObject broken = plan(late, pending, true, 1, false);
             assert !broken.get("ready").getAsBoolean() && broken.getAsJsonArray("missing").size() == 2 : broken;
             assert broken.toString().contains("gregtech:gt.metaitem.01@2809") && broken.toString().contains("water_bucket");
             assert !broken.toString().contains("webOnly") && !broken.toString().contains("minecraft:reeds");
             try {
-                plan(late, pending, true, 2, true);
+                plan(late, pending, true, 1, true);
                 throw new AssertionError("Deleted cane row was revived");
             } catch (ServerActions.ActionProblem e) {
                 assert e.status == 409 && !pending.committed && amount(pending, Items.reeds) == 20;
@@ -231,8 +281,8 @@ public final class PaperRegression {
         RecipeBook threadBook = new RecipeBook();
         threadBook.indexCrafting();
         BackpackTxn threadBag = new BackpackTxn(3);
-        new CraftCenter(threadBook.crafting, null, false, threadBag).plan(stringKey, 1, true);
-        assert threadBag.committed && amount(threadBag, Items.reeds) == 2 && amount(threadBag, Items.string) == 1;
+        new CraftCenter(threadBook.crafting, null, false, threadBag).plan(stringKey, 3, true);
+        assert threadBag.committed && amount(threadBag, Items.reeds) == 0 && amount(threadBag, Items.string) == 3;
         assert !threadBook.crafting.entries.containsKey(KEY);
 
         // A changed native count invalidates the previous sample. Only a fresh index can accept it.
@@ -240,14 +290,14 @@ public final class PaperRegression {
         cane.getRecipeOutput().stackSize = yield + 1;
         BackpackTxn dynamic = new BackpackTxn(3);
         try {
-            plan(book, dynamic, true, 2, true);
+            plan(book, dynamic, true, 1, true);
             throw new AssertionError("Accepted changed native count without reindexing");
         } catch (ServerActions.ActionProblem e) {
             assert e.status == 409 && !dynamic.committed && amount(dynamic, Items.reeds) == 3;
         }
         RecipeBook refreshed = new RecipeBook();
         refreshed.indexCrafting();
-        checkRow(plan(refreshed, dynamic, true, 2, true), yield + 1, 1);
+        checkRow(plan(refreshed, dynamic, true, 1, true), yield + 1, 1);
         assert amount(dynamic, Items.paper) == yield + 1;
         cane.getRecipeOutput().stackSize = yield;
 
@@ -255,7 +305,7 @@ public final class PaperRegression {
         cane.getInput()[1] = new ItemStack(Items.clay_ball);
         BackpackTxn changed = new BackpackTxn(20);
         try {
-            plan(book, changed, true, 2, true);
+            plan(book, changed, true, 1, true);
             throw new AssertionError("Ignored native mismatch");
         } catch (ServerActions.ActionProblem e) {
             assert e.status == 409 && !changed.committed && changed.slots[0].stackSize == 20;
@@ -283,7 +333,12 @@ final class BackpackTxn {
 }
 
 final class GtnhI18n {
-    static String item(ItemStack stack) { throw new UnsupportedOperationException("No display hooks in unit test"); }
+    static int labels;
+    static String item(ItemStack stack) {
+        labels++;
+        if (stack.hasTagCompound()) return "Variant " + stack.getTagCompound().getInteger("serial");
+        throw new UnsupportedOperationException("No display hooks in unit test");
+    }
 }
 
 final class PlotClaims {
@@ -292,7 +347,8 @@ final class PlotClaims {
 }
 
 final class TinkerCraft {
-    static void register(CraftCenter.Catalog catalog) {} // No special stations in this grid-only fixture.
+    static int calls;
+    static void register(CraftCenter.Catalog catalog) { calls++; } // No special stations in this grid-only fixture.
 }
 
 final class QuestEvents {

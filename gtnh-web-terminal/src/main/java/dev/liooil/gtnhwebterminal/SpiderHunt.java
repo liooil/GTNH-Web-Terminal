@@ -82,6 +82,10 @@ final class SpiderHunt {
             if (java.nio.file.Files.exists(hunt.store.file)) try { hunt.store.checkpoint(); }
             catch (java.io.IOException ex) { GtnhWebTerminal.LOG.error("Cannot save battle",ex); }
         }
+        discard();
+    }
+
+    static void discard() {
         PLAYERS.clear();
         ticks = 0;
     }

@@ -46,8 +46,6 @@ public final class ServerActions {
 
     public static JsonObject execute(MinecraftServer server, JsonObject request, UUID actorUuid, String actorName) throws ActionProblem {
         String type = requireString(request, "type");
-        if ("guide.save".equals(type) && actorUuid != null)
-            return GuidePreferences.save(server.worldServers[0], actorUuid, requireString(request, "choice"));
         if (type.startsWith("quest.")) return QuestEngine.request(server, actorUuid, actorName, request, type);
         QuestEvents events = QuestEvents.begin();
         try {

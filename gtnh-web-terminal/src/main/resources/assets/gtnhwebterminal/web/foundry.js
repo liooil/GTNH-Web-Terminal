@@ -25,13 +25,7 @@
       <div class="fdy-ops">${Object.entries(actions).map(([k,title]) =>
         `<button type="button" class="fdy-${k}" disabled>${title}</button>`).join('')}</div>
       <p class="bld-guide fdy-recipe"></p>
-    </section>
-    <details class="fdy-help"><summary>如何从零浇出透明玻璃？</summary>
-      <ol><li>研钵磨黏土球，合成黏土粉。用烧好的陶桶取水，配沙、砂砾和黏土粉做砂浆。用木模制砖坯，在普通熔炉烧成焦黑砖。</li>
-      <li>合成控制器、燃料槽、排液口、焦黑砖块 ×2、龙头和浇铸盆，在建造面板放置匠魂冶炼炉。</li>
-      <li>用空陶桶取本区块地下的岩浆源；没有安全可取的源则无法取桶。加入燃料会消耗陶桶。</li>
-      <li>每次投一份玻璃粉，熔化后浇铸，冷却后取出。背包内集齐 256 块匠魂透明玻璃即可在区块面板补顶，无需转成原版玻璃。</li></ol>
-    </details>`;
+    </section>`;
     const el = k => root.querySelector('.fdy-' + k);
     const node = el('node'), site = el('site'), x = el('x'), z = el('z');
     const unavailable = () => locked() || !state.inventory?.exists;
@@ -85,11 +79,11 @@
       for (const k of Object.keys(actions)) el(k).disabled = blocked || !s?.formed || !enabled[k];
       el('status').hidden = !s;
       const note = writing ? '正在提交，请稍候…' : error || (!selected
-        ? '请先放置匠魂冶炼炉，或填写控制器的区内坐标后刷新。' : !s ? '正在读取炉况…'
+        ? '请选择冶炼炉或输入控制器坐标。' : !s ? '正在读取炉况…'
         : !s.formed ? '炉体尚未成型，请检查结构和炉腔。' : s.ready ? '冷却完成，请取出透明玻璃。'
         : s.pouring ? '正在浇铸，请等待冷却。' : s.canPour ? '熔融玻璃已足够，可以浇铸。'
-        : !s.fuelMb && !s.fuelTicks ? s.canFuel ? '背包里已有燃料，请加入燃料槽。'
-          : empty ? '可用空陶桶取一桶岩浆。' : '缺燃料。先烧制陶桶，再取岩浆。'
+        : !s.fuelMb && !s.fuelTicks ? s.canFuel ? '可加入燃料，消耗陶桶。'
+          : empty ? '可用空陶桶取岩浆。' : '缺燃料。先烧制陶桶，再取岩浆。'
         : s.inputs ? '玻璃粉正在炉中，等待熔化。' : s.canLoad ? '可以投入一份玻璃粉。' : '请检查背包中的玻璃粉及炉内余量。');
       if (el('note').textContent !== note) el('note').textContent = note;
       el('note').classList.toggle('bld-bad', !!error);
@@ -100,7 +94,7 @@
       el('in').textContent = `投料槽 ${s.inputs} / ${s.slots}`;
       el('basin').textContent = s.ready ? '已冷却' : s.pouring ? '浇铸中' : s.basinMb ? '冷却中' : '空';
       el('out').textContent = `${s.basinMb} / ${s.perBlockMb} mB`;
-      el('bag').textContent = `背包 · 空陶桶 ${empty} · 陶桶岩浆 ${lava} · 玻璃粉 ${s.dust} · 透明玻璃 ${s.clear} / 256`;
+      el('bag').textContent = `背包 · 空陶桶 ${empty} · 陶桶岩浆 ${lava} · 玻璃粉 ${s.dust}`;
       el('recipe').textContent = `玻璃粉 ×1 → ${s.perDustMb} mB（熔点 ${s.meltingPoint} °C） · 每块消耗 ${s.perBlockMb} mB`;
     }
 

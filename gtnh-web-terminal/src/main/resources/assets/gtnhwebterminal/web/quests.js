@@ -41,8 +41,8 @@ window.QuestAtlas = (() => {
     const player = state.player, dlg = document.getElementById('questAtlas');
     const $ = sel => dlg.querySelector(sel);
     dlg.innerHTML = `<header><strong>任务地图</strong><select aria-label="章节"></select>
-      <button data-close aria-label="关闭任务地图">关闭</button></header>
-      <div class="qa-body"><section><div class="qa-tools"><input type="search" placeholder="本章中英搜索" aria-label="按中文或英文查找任务">
+      <button data-close autofocus aria-label="关闭任务地图" title="关闭任务地图（~ 或 Esc）">关闭</button></header>
+      <div class="qa-body"><section><div class="qa-tools"><input type="search" placeholder="搜索本章" aria-label="按中文或英文查找任务">
       <button data-find>定位</button><button data-minus aria-label="缩小">−</button><button data-plus aria-label="放大">+</button>
       <button data-fit>全览</button></div>
       <details class="qa-chapter" hidden></details>
@@ -53,7 +53,7 @@ window.QuestAtlas = (() => {
     let timer, selected, version, line, last, epoch = 0, busy = false, blocked = '', controller;
     let scale = 1, dx = 0, dy = 0, nodes = new Map(), elements = new Map(), chapters = new Map();
     const session = live = {close: dispose, changed: () => schedule(80)};
-    function alive() { return live === session && player === state.player && dlg.open; }
+    function alive() { return !state.suspended && live === session && player === state.player && dlg.open; }
     function dispose() {
       if (live !== session) return;
       live = null;
@@ -116,7 +116,7 @@ window.QuestAtlas = (() => {
       choose(next.id,true);
     }
     $('[data-find]').onclick = locate;
-    $('input').onkeydown = e => { if (e.key === 'Enter') locate(); };
+    $('input').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) locate(); };
     $('[data-fit]').onclick = fit;
     $('[data-plus]').onclick = () => zoom(scale*1.4);
     $('[data-minus]').onclick = () => zoom(scale/1.4);

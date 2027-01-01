@@ -40,7 +40,8 @@ async function labelBox(page) {
   await page.fill('#playerName', playerName);
   await page.locator('#offlineForm button[type=submit]').click();
   await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
-  await page.waitForSelector('article.machine', { timeout: 10000 });
+  await page.waitForSelector('article.machine', { state:'attached', timeout: 10000 });
+  await page.click('[data-work=Factory]');
   console.log('signed in as:', await page.locator('#whoName').innerText(), '|', (await page.locator('#whoBadges').innerText()).replace(/\n/g, ' '));
 
   await page.waitForSelector('#map:not([hidden])');
@@ -98,6 +99,7 @@ async function labelBox(page) {
   console.log('3D zoom / drag pan / wheel zoom / recenter OK');
 
   // Real action path: click the chest slot button in the HTML card, driven by the live GTNH server.
+  await page.click('[data-work=Inspect]');
   const chestCard = page.locator('article.container').first();
   console.log('fixture chest cards:', await chestCard.count());
   const logRow = chestCard.locator('.slot', { hasText: '橡木' }).first();
@@ -110,9 +112,11 @@ async function labelBox(page) {
   console.log('UI feed action accepted; progress:', (await page.locator('article.machine .meter').nth(1).innerText()).replace(/\n/g, ' | '));
   await page.waitForTimeout(2000);
   const running3d = path.join(docs, 'gtnh-web-terminal-3d-running.png');
+  await page.click('[data-work=Factory]');
   await page.locator('#factory3d').screenshot({ path: running3d });
   console.log('screenshot:', running3d, fs.statSync(running3d).size, 'bytes');
   const progressPath = path.join(docs, 'gtnh-web-terminal-macerator-running.png');
+  await page.click('[data-work=Inspect]');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: progressPath, fullPage: true });
   console.log('screenshot:', progressPath, fs.statSync(progressPath).size, 'bytes');

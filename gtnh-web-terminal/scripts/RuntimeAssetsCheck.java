@@ -59,6 +59,27 @@ public final class RuntimeAssetsCheck {
         String object="objects/"+hash.substring(0,2)+"/"+hash;
         file(root,object,zh);
         file(root,"indexes/1.7.10.json",text("{\"objects\":{\"minecraft/lang/zh_CN.lang\":{\"size\":"+zh.length+",\"hash\":\""+hash+"\"}}}"));
+        Path instance=root.resolve("instances/Test/.minecraft");
+        file(instance,"config/txloader/load/demo/lang/zh_CN.lang",text("inGame=本地\n"));
+        file(instance,"GregTech_zh_CN.lang",text("forbidden=1"));
+        file(root,"assets/"+object,zh);
+        file(root,"assets/indexes/1.7.10.json",Files.readAllBytes(root.resolve("indexes/1.7.10.json")));
+        Path vanilla=root.resolve("libraries/com/mojang/minecraft/1.7.10/minecraft-1.7.10-client.jar");
+        Files.createDirectories(vanilla.getParent());
+        try(var zip=new ZipOutputStream(Files.newOutputStream(vanilla))) {
+            entry(zip,"minecraft/textures/items/apple.png",red);
+            entry(zip,"minecraft/textures/blocks/dirt.png",gray);
+            entry(zip,"minecraft/lang/en_US.lang",text("vanilla=English\n"));
+        }
+        try(var index=new AssetIndex()) {
+            var detected=RuntimeAssets.configure(index,List.of(mod),instance.toFile());
+            var labels=new AssetLanguages().load(index,"zh_CN",detected);
+            assert index.textures.containsKey("minecraft/textures/items/apple.png");
+            assert "本地".equals(labels.get("inGame")) && !labels.containsKey("forbidden");
+            assert "对象".equals(labels.get("vanilla"));
+        }
+        assert Config.assets.isEmpty() && System.getProperty("gtweb.launcherRoot")==null;
+        System.out.println("PASS automatic Prism instance, vanilla archive, object store and txloader");
         Config.assets.setProperty("clientDir",tx.toString());
         System.setProperty("gtweb.minecraftAssets",root.toString());
         System.setProperty("gtweb.resourcePacks",pack+File.pathSeparator+root.resolve("missing.zip"));
@@ -66,7 +87,7 @@ public final class RuntimeAssetsCheck {
         for (boolean override:new boolean[]{false,true}) {
             System.setProperty("gtweb.packMode",override?"override":"fill");
             var index=new AssetIndex();
-            var objects=RuntimeAssets.configure(index,List.of(mod));
+            var objects=RuntimeAssets.configure(index,List.of(mod),instance.toFile());
             assert index.textures.size()==4 : index.textures.keySet();
             var en=new AssetLanguages().load(index,"en_US",objects);
             var cn=new AssetLanguages().load(index,"zh_CN",objects);

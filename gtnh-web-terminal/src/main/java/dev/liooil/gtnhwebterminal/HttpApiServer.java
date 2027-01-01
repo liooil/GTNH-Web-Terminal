@@ -68,10 +68,11 @@ public final class HttpApiServer {
         server.createContext("/api/v1/artwork/sound", e -> handleArtworkAsset(e, true));
         server.createContext("/api/v1/artwork/meta", this::handleArtworkMeta);
         server.createContext("/api/v1/actions", e -> handleRequest(e, false));
+        server.createContext("/api/v1/chat", e -> handleRequest(e, false));
         server.createContext("/api/v1/recipes", e -> handleRequest(e, true));
         server.createContext("/items.js", e -> serveStaticAsset(e, "/items.js",
             "/assets/gtnhwebterminal/web/items.js", "text/javascript; charset=utf-8"));
-        for (String asset : new String[] { "guide.js", "quests.js", "quests.css", "craft.js", "craft.css", "mining.js", "hunt.js", "animals.js", "animals.css", "garden.js", "garden.css", "building.js", "building.css", "furnace.js", "foundry.js" }) {
+        for (String asset : new String[] { "chat.js", "quests.js", "quests.css", "craft.js", "craft.css", "mining.js", "hunt.js", "animals.js", "animals.css", "garden.js", "garden.css", "building.js", "building.css", "furnace.js", "foundry.js" }) {
             String path = "/" + asset;
             server.createContext(path, e -> serveStaticAsset(e, path, "/assets/gtnhwebterminal/web" + path,
                 asset.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"));
@@ -96,15 +97,61 @@ public final class HttpApiServer {
     }
 
     public void stop() {
-        if (server != null) {
-            server.stop(0);
+        try {
+            if (server != null) server.stop(0);
+        } finally {
             server = null;
-        }
-        if (executor != null) {
-            executor.shutdownNow();
+            listenUrl = "";
+            if (executor != null) executor.shutdownNow();
             executor = null;
         }
-        listenUrl = "";
+    }
+
+    private void addGameState(JsonObject json) {
+        ServerTasks tasks = runtime.tasks;
+        if (!tasks.integrated) return;
+        ServerTasks.Status status = tasks.status();
+        json.addProperty("worldRunId", tasks.worldRunId);
+        json.addProperty("pauseSequence", status.sequence);
+        json.addProperty("gameState", tasks.label(status));
+    }
+
+    private String actionStamp(HttpExchange exchange, PlayerSession session) {
+        if (!runtime.tasks.integrated) return null;
+        String stamp = exchange.getRequestHeaders().getFirst("X-GTWeb-Run");
+        runtime.tasks.check(stamp == null ? "" : stamp);
+        session.actions.accept(exchange.getRequestHeaders().getFirst("X-GTWeb-Action"));
+        return stamp;
+    }
+
+    private boolean acceptingLogin(HttpExchange exchange) throws IOException {
+        try { runtime.tasks.check(null); return true; }
+        catch (ServerTasks.Refused e) {
+            JsonObject error = errorPayload("BUSY".equals(e.code) ? AuthService.LOGIN_BUSY : AuthService.LOGIN_UNAVAILABLE);
+            error.addProperty("code", e.code);
+            addGameState(error);
+            sendJson(exchange, 503, error);
+            return false;
+        }
+    }
+
+    private void unavailable(HttpExchange exchange, Throwable failure) throws IOException {
+        String code = failure instanceof ServerTasks.Refused ? ((ServerTasks.Refused) failure).code : "BUSY";
+        boolean stale = code.equals("STALE_ACTION") || code.equals("DUPLICATE_ACTION") || code.equals("PAGE_LIMIT");
+        String message = code.equals("WORLD_PAUSED") ? "游戏已暂停，返回游戏后继续。"
+            : code.equals("PAGE_LIMIT") ? "页面数量已达上限，请重新登录。"
+            : stale ? "请求已过期或重复，请刷新并核对结果。" : "服务暂不可用，请等待同步。";
+        JsonObject error = errorPayload(message);
+        error.addProperty("code", code);
+        addGameState(error);
+        sendJson(exchange, stale ? 409 : 503, error);
+    }
+
+    private void unconfirmed(HttpExchange exchange, String message) throws IOException {
+        JsonObject error = errorPayload(message);
+        error.addProperty("code", "UNCONFIRMED");
+        error.addProperty("actionId", exchange.getRequestHeaders().getFirst("X-GTWeb-Action"));
+        sendJson(exchange, 504, error);
     }
 
     public String listenUrl() {
@@ -131,6 +178,7 @@ public final class HttpApiServer {
             payload.addProperty("version", Tags.VERSION);
             payload.addProperty("authRequired", true);
             payload.addProperty("playerSessionLogin", true);
+            addGameState(payload);
             payload.addProperty("snapshotRevision", runtime.revision());
             payload.addProperty("indexedTextures", GtnhArtwork.textureCount());
             payload.addProperty("languageKeys", GtnhI18n.size());
@@ -151,6 +199,7 @@ public final class HttpApiServer {
                 return;
             }
             JsonObject payload = runtime.auth().modeJson();
+            addGameState(payload);
             payload.addProperty("ok", true);
             sendJson(exchange, 200, payload);
         } finally {
@@ -174,6 +223,7 @@ public final class HttpApiServer {
                 if (name == null || !name.isJsonPrimitive() || !name.getAsJsonPrimitive().isString()) {
                     throw new AuthProblem(400, "Missing string field: name");
                 }
+                if (!acceptingLogin(exchange)) return;
                 PlayerSession session = runtime.auth().offlineLogin(name.getAsString());
                 attachSessionCookie(exchange, session);
                 sendPlayerResponse(exchange, session);
@@ -197,6 +247,7 @@ public final class HttpApiServer {
             }
             try {
                 readJsonBody(exchange, MAX_BODY_BYTES);
+                if (!acceptingLogin(exchange)) return;
                 JsonObject flow = runtime.auth().startMicrosoftFlow();
                 JsonObject response = new JsonObject();
                 response.addProperty("ok", true);
@@ -229,6 +280,7 @@ public final class HttpApiServer {
                 return;
             }
             try {
+                if (!acceptingLogin(exchange)) return;
                 PollResult poll = runtime.auth().pollMicrosoftFlow(flowId);
                 JsonObject response = new JsonObject();
                 response.addProperty("ok", true);
@@ -261,7 +313,10 @@ public final class HttpApiServer {
             PlayerSession session = sessionFromExchange(exchange);
             if (session != null) {
                 runtime.auth().logout(session);
-                if (Config.allowProgression) HandMining.cancel(session.uuid);
+                synchronized (HandMining.class) {
+                    if (Config.allowProgression && runtime.tasks.status().phase != ServerTasks.Phase.STOPPING)
+                        HandMining.cancel(session.uuid);
+                }
             }
             clearSessionCookie(exchange);
             JsonObject response = new JsonObject();
@@ -285,6 +340,7 @@ public final class HttpApiServer {
             PlayerSession session = sessionFromExchange(exchange);
             JsonObject response = new JsonObject();
             response.addProperty("ok", true);
+            addGameState(response);
             response.addProperty("authenticated", session != null);
             if (session != null) response.add("player", runtime.auth().playerJson(session));
             // This is a session probe used by the page on startup, so a missing cookie is a normal 200 state.
@@ -309,7 +365,7 @@ public final class HttpApiServer {
             try {
                 JsonObject inventory = runtime.callOnServerThread(
                     () -> PlayerInventoryAccess.describe(runtime.server(), session.uuid, session.name),
-                    2500L);
+                    2500L, exchange.getRequestHeaders().getFirst("X-GTWeb-Run"));
                 JsonObject response = new JsonObject();
                 response.addProperty("ok", true);
                 response.add("inventory", inventory);
@@ -325,7 +381,7 @@ public final class HttpApiServer {
                     sendError(exchange, 500, "Could not read the player's backpack");
                 }
             } catch (RejectedExecutionException e) {
-                sendError(exchange, 503, "Server task queue is unavailable or full");
+                unavailable(exchange, e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 sendError(exchange, 503, "HTTP worker was interrupted");
@@ -355,13 +411,13 @@ public final class HttpApiServer {
                         throw new ServerActions.ActionProblem(409, "请求身份已变化");
                     return PlayerInventoryAccess.initialize(runtime.server(), session.uuid, session.name);
                 },
-                    5000L);
+                    5000L, actionStamp(exchange, session));
                 JsonObject response = new JsonObject();
                 response.addProperty("ok", true);
                 response.add("inventory", inventory);
                 sendJson(exchange, 200, response);
             } catch (TimeoutException e) {
-                sendError(exchange, 504, "Timed out creating the playerdata on the server thread");
+                unconfirmed(exchange, "初始化结果未确认，请核对背包。");
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof ServerActions.ActionProblem) {
@@ -371,7 +427,7 @@ public final class HttpApiServer {
                     sendError(exchange, 500, "Could not initialize the player backpack");
                 }
             } catch (RejectedExecutionException e) {
-                sendError(exchange, 503, "Server task queue is unavailable or full");
+                unavailable(exchange, e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 sendError(exchange, 503, "HTTP worker was interrupted");
@@ -399,13 +455,16 @@ public final class HttpApiServer {
                 json = runtime.callOnServerThread(() -> {
                     if (runtime.auth().sessionFromCookieHeader(cookie) != session) return null;
                     return runtime.snapshotJson(session.uuid);
-                }, 2500L);
+                }, 2500L, exchange.getRequestHeaders().getFirst("X-GTWeb-Run"));
                 if (json == null) { sendError(exchange, 401, "登录已过期"); return; }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 sendError(exchange, 503, "快照请求中断");
                 return;
-            } catch (TimeoutException | ExecutionException | RejectedExecutionException e) {
+            } catch (RejectedExecutionException e) {
+                unavailable(exchange, e);
+                return;
+            } catch (TimeoutException | ExecutionException e) {
                 sendError(exchange, 503, "个人工厂暂时无法同步");
                 return;
             }
@@ -425,7 +484,8 @@ public final class HttpApiServer {
 
     private void handleRequest(HttpExchange exchange, boolean recipes) throws IOException {
         try {
-            String path = recipes ? "/api/v1/recipes" : "/api/v1/actions";
+            boolean chat = !recipes && "/api/v1/chat".equals(exchange.getRequestURI().getPath());
+            String path = chat ? "/api/v1/chat" : recipes ? "/api/v1/recipes" : "/api/v1/actions";
             if (!path.equals(exchange.getRequestURI().getPath())) {
                 sendError(exchange, 404, "Not found");
                 return;
@@ -439,7 +499,7 @@ public final class HttpApiServer {
 
             JsonObject request;
             try {
-                request = readJsonBody(exchange, MAX_BODY_BYTES);
+                request = readJsonBody(exchange, chat ? 2048 : MAX_BODY_BYTES);
             } catch (AuthProblem e) {
                 sendError(exchange, e.status, e.getMessage());
                 return;
@@ -448,11 +508,14 @@ public final class HttpApiServer {
             final String cookie = exchange.getRequestHeaders().getFirst("Cookie");
             final String expectedActor = exchange.getRequestHeaders().getFirst("X-GTWeb-Player");
             try {
+                if (chat && !runtime.tasks.integrated && new JsonPrimitive("send").equals(request.get("type")))
+                    session.actions.accept(exchange.getRequestHeaders().getFirst("X-GTWeb-Action"));
                 JsonObject result = runtime.callOnServerThread(() -> {
                     if (runtime.auth().sessionFromCookieHeader(cookie) != session)
                         throw new ServerActions.ActionProblem(401, "登录已过期");
                     if (!session.uuid.toString().equals(expectedActor))
                         throw new ServerActions.ActionProblem(409, "请求身份已变化");
+                    if (chat) return runtime.chat.request(session, request);
                     if (recipes) return ServerActions.recipes(runtime.server(), request, session.uuid, session.name);
                     JsonObject actionResult = ServerActions.execute(runtime.server(), request, session.uuid, session.name);
                     String type = request.get("type").getAsString();
@@ -461,7 +524,7 @@ public final class HttpApiServer {
                     actionResult.addProperty("minRevision", runtime.revision() + 1);
                     runtime.requestRefresh();
                     return actionResult;
-                }, 2500L);
+                }, 2500L, actionStamp(exchange, session));
                 JsonObject response = new JsonObject();
                 response.addProperty("ok", true);
                 response.add("result", result);
@@ -472,7 +535,7 @@ public final class HttpApiServer {
                 sendJson(exchange, 200, response);
                 if (!recipes && result.has("minRevision")) GtnhWebTerminal.LOG.info("Web action by {}: {}", session.name, request.get("type"));
             } catch (TimeoutException e) {
-                sendError(exchange, 504, recipes ? "Recipe query timed out" : "Server action not confirmed");
+                unconfirmed(exchange, recipes ? "Recipe query timed out" : "Server action not confirmed");
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof ServerActions.ActionProblem) {
@@ -488,7 +551,7 @@ public final class HttpApiServer {
                     sendError(exchange, 500, "Server action failed");
                 }
             } catch (RejectedExecutionException e) {
-                sendError(exchange, 503, "Server action queue is unavailable or full");
+                unavailable(exchange, e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 sendError(exchange, 503, "HTTP worker was interrupted");

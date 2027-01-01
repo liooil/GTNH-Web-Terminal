@@ -8,6 +8,8 @@ class Element extends EventTarget {
   getContext() { return {fillRect() {}, drawImage() {}, getImageData: () => ({data: new Uint8Array(1024).fill(255, 4)})}; }
   setAttribute(k, v) { this[k] = v; }
   append(...children) { this.children.push(...children); }
+  insertBefore(child, next) { child.parent=this; this.children.splice(this.children.indexOf(next),0,child); }
+  remove() { this.parent.children.splice(this.parent.children.indexOf(this),1); }
   replaceChildren(...children) { this.children = children; }
   closest() { return this.hidden; }
   setPointerCapture(id) { this.pointer = id; }
@@ -245,7 +247,7 @@ it('keeps limited cards disabled before exploration and submits one CAS request 
 it('holds for one shaft step, releases and revisits the next exposed side without auto-drilling', async () => {
   const f = fixture([{item:'minecraft:iron_pickaxe',stamp:'A',count:1,index:0}]);
   await loadRegion(f);
-  const [,,revisit,card] = f.zone.children;
+  const [,revisit,card] = f.zone.children;
   f.select(card);
   f.tools.value = '0';
   const advanced = {...region,depth:2,path:['铁','石头'],revision:1,down:'黄铁矿',along:{1:'黄铜矿',2:'石头'}};
@@ -271,9 +273,8 @@ it('ignores previous account reads and prevents deletion while a surface ore is 
   const exposed = {...region, exposed:2,outcrops:[{key:'out:Iron',label:'铁',count:2}]};
   f.action.mockResolvedValueOnce({latest:1,records:[exposed]}).mockResolvedValueOnce(exposed);
   f.panel.render();await advance();
-  const [outcrop,,,card] = f.zone.children;
-  outcrop.value='out:Iron';outcrop.onchange();
-  f.select(card);f.tools.value='0';f.down();await advance();
+  const card = f.cards[0];
+  f.select(card);f.tools.value='0';f.tools.onchange();f.down();await advance();
   expect(f.action).toHaveBeenLastCalledWith(expect.objectContaining({face:'out:Iron'}));
   const [, ,refresh,remove] = f.bar.children[1].children;
   expect(remove.disabled).toBe(true);
@@ -284,5 +285,41 @@ it('ignores previous account reads and prevents deletion while a surface ore is 
   f.state.player={uuid:2};f.panel.reset();
   resolve({latest:1,records:[exposed]});await advance();
   expect(f.zone.hidden).toBe(true);
+  expect(f.cards.some(c=>c.dataset.face)).toBe(false);
   expect(f.bar.children[1].children[0].children).toHaveLength(0);
+});
+
+it('binds each outcrop to its face, retains the held node and uses only authoritative counts',async()=>{
+  const f=fixture([{item:'minecraft:iron_pickaxe',index:0,stamp:'A',count:1,durability:{remaining:8,max:10}}]);
+  const ore={key:'out:~Coal',label:'贫瘠煤',count:2}, other={key:'out:Tin',label:'锡',count:1};
+  const initial={...region,outcrops:[ore,other],exposed:3};
+  f.action.mockResolvedValueOnce({latest:1,records:[initial]}).mockResolvedValueOnce(initial);
+  f.panel.render();await advance();
+  expect(f.zone.children).toHaveLength(3);
+  expect(f.bar.children[0].children[1].textContent).toBe('');
+  const [coal,tin]=f.cards;
+  expect(coal.dataset.face).toBe(ore.key);
+  expect(coal.children[2].textContent).toBe('可采 2');
+  f.select(coal);
+  expect(f.hold.disabled).toBe(true);
+  expect(f.tools.children[1].textContent).toContain('8/10');
+  f.tools.value='0'; f.tools.onchange();
+  expect(tin.children.at(-1).value).toBe('');
+  f.action.mockResolvedValueOnce({...result(),resource:'dig'})
+    .mockResolvedValueOnce({...result(1),resource:'dig',region:{...initial,revision:1,outcrops:[{...ore,count:1},other]}})
+    .mockResolvedValueOnce({...result(2),resource:'dig',active:false,done:true,region:{...initial,revision:2,outcrops:[other]}});
+  f.down();await advance();
+  expect(f.action).toHaveBeenLastCalledWith({type:'mine.start',resource:'dig',face:ore.key,level:0,region:1,revision:0,seq:0,toolSlot:0,toolStamp:'A'});
+  expect(tin.children.at(-1).disabled).toBe(true);
+  expect(f.cracks.hidden).toBe(false);
+  await advance(180);
+  expect(f.cards[0]).toBe(coal);
+  expect(coal.children[2].textContent).toBe('可采 1');
+  await advance(180);
+  expect(coal.children[2].textContent).toBe('已采完');
+  expect(f.hold.disabled && f.tools.disabled && f.cracks.hidden).toBe(true);
+  expect(f.sync).toHaveBeenCalledTimes(2);
+  f.select(tin);f.tools.value='0';f.tools.onchange();f.down();await advance();
+  expect(f.action).toHaveBeenLastCalledWith(expect.objectContaining({face:other.key,revision:2}));
+  f.up();await advance();
 });

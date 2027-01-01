@@ -68,5 +68,25 @@ public final class QuestLiveCheck {
         PlayerInventoryAccess.finishQuest(server,disk);
         stale(new BackpackTxn(server,reload));
         System.out.println("PASS live routing, stale slot/XP, XP packet, disconnect, disk readback and pending replay");
+        server.integrated=true;
+        var host=new Data();
+        server.manager.playerEntityList.add(host);
+        var current=PlayerInventoryAccess.open(server,host.id,"fixture");
+        var reward=new BackpackTxn(server,current);
+        reward.add(new ItemStack(item,1));
+        reward.quest(0,0,"claim/test",true);
+        PlayerInventoryAccess.finishQuest(server,current);
+        PlayerInventoryAccess.checkHostReceipt(server,current);
+        var persisted=host.data.getCompoundTag("PlayerPersisted");
+        var previous=persisted.getString("GTWebHostQuest");
+        assert !previous.isEmpty();
+        var again=new BackpackTxn(server,current);
+        again.quest(0,0,"submit/test",false);
+        PlayerInventoryAccess.finishQuest(server,current);
+        PlayerInventoryAccess.checkHostReceipt(server,current);
+        persisted.setString("GTWebHostQuest",previous); // level.dat one transaction behind
+        stale(new BackpackTxn(server,current));
+        assert host.inventory.mainInventory[0].stackSize==1;
+        System.out.println("PASS integrated owner receipt rejects older world player NBT without replay");
     }
 }

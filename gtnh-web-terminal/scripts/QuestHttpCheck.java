@@ -19,10 +19,15 @@ import net.minecraftforge.oredict.OreDictionary;
 
 /** In-memory exchange through the real handler and runtime's server-thread fast path. No listener. */
 final class QuestHttpCheck {
-    private final WebTerminalRuntime runtime = new WebTerminalRuntime(new net.minecraft.server.MinecraftServer());
+    private final WebTerminalRuntime runtime;
     private final AuthService.PlayerSession session;
 
-    private QuestHttpCheck(UUID player) throws Exception {
+    private QuestHttpCheck(UUID player) throws Exception { this(player,false); }
+
+    private QuestHttpCheck(UUID player, boolean integrated) throws Exception {
+        var server = new net.minecraft.server.MinecraftServer();
+        server.integrated = integrated;
+        runtime = new WebTerminalRuntime(server);
         var thread = WebTerminalRuntime.class.getDeclaredField("serverThread");
         thread.setAccessible(true);
         thread.set(runtime, Thread.currentThread());
@@ -39,8 +44,8 @@ final class QuestHttpCheck {
         Exchange(JsonObject in) { body = new ByteArrayInputStream(in.toString().getBytes(StandardCharsets.UTF_8)); }
         public Headers getRequestHeaders() { return request; }
         public Headers getResponseHeaders() { return response; }
-        String asset;
-        public URI getRequestURI() { return URI.create(asset == null ? "/api/v1/actions" : asset); }
+        String asset, endpoint="/api/v1/actions";
+        public URI getRequestURI() { return URI.create(asset == null ? endpoint : asset); }
         public String getRequestMethod() { return asset == null ? "POST" : "GET"; }
         public InputStream getRequestBody() { return body; }
         public OutputStream getResponseBody() { return output; }
@@ -58,9 +63,21 @@ final class QuestHttpCheck {
     }
 
     private JsonObject post(JsonObject in, UUID actor, int expected) throws Exception {
+        return post(in, actor, expected, null, null);
+    }
+
+    private JsonObject post(JsonObject in, UUID actor, int expected, String stamp, String action) throws Exception {
+        return post(in,actor,expected,stamp,action,false,true);
+    }
+
+    private JsonObject post(JsonObject in, UUID actor, int expected, String stamp, String action,
+                            boolean chat, boolean authenticated) throws Exception {
         Exchange exchange = new Exchange(in);
+        if (chat) exchange.endpoint = "/api/v1/chat";
+        if (stamp!=null) exchange.request.set("X-GTWeb-Run",stamp);
+        if (action!=null) exchange.request.set("X-GTWeb-Action",action);
         exchange.request.set("Content-Type","application/json");
-        exchange.request.set("Cookie", AuthService.SESSION_COOKIE+"="+session.id);
+        if (authenticated) exchange.request.set("Cookie", AuthService.SESSION_COOKIE+"="+session.id);
         if (actor!=null) exchange.request.set("X-GTWeb-Player",actor.toString());
         var handler = HttpApiServer.class.getDeclaredMethod("handleRequest",HttpExchange.class,boolean.class);
         handler.setAccessible(true);
@@ -112,7 +129,64 @@ final class QuestHttpCheck {
         assert !QuestEngine.match(tagged,actual,false,true);
         System.out.println("PASS missing func_150895_a reproduced, wildcard OreDict and NBT checks");
 
+        QuestHttpCheck host = new QuestHttpCheck(player,true);
+        ServerTasks queue = host.runtime.tasks;
+        assert host.runtime.auth().modeJson().get("onlineMode").getAsBoolean();
+        try { host.runtime.auth().offlineLogin("fixture"); throw new AssertionError(); }
+        catch (AuthService.AuthProblem denied) { assert denied.status == 403; }
+        var invalid = new JsonObject(); // Missing action type reaches normal validation exactly once.
+        String stamp=queue.worldRunId+":0", operation="0123456789abcdef0123456789abcdef:1";
+        queue.endTick(queue.status());
+        host.post(invalid,player,409);
+        host.post(invalid,player,400,stamp,operation);
+        assert host.post(invalid,player,409,stamp,operation).get("code").getAsString().equals("DUPLICATE_ACTION");
+        var chat = new JsonObject();
+        chat.addProperty("type","send");
+        chat.addProperty("text","/help");
+        host.post(chat,player,401,stamp,operation,true,false);
+        host.post(chat,UUID.randomUUID(),409,stamp,operation,true,true);
+        assert host.post(chat,player,409,stamp,operation,true,true).get("code").getAsString().equals("DUPLICATE_ACTION");
+        queue.sample(true);
+        var login = new JsonObject();
+        login.addProperty("name","fixture");
+        var pausedLogin = new Exchange(login);
+        pausedLogin.endpoint = "/api/v1/auth/offline";
+        pausedLogin.request.set("Content-Type","application/json");
+        var loginHandler = HttpApiServer.class.getDeclaredMethod("handleOfflineLogin",HttpExchange.class);
+        loginHandler.setAccessible(true);
+        loginHandler.invoke(host.runtime.http(),pausedLogin);
+        var loginError = new JsonParser().parse(pausedLogin.output.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+        assert pausedLogin.code == 503 && loginError.get("code").getAsString().equals("WORLD_PAUSED");
+        assert loginError.get("error").getAsString().equals("游戏暂停或服务不可用，请恢复后重新登录。");
+        assert !pausedLogin.response.containsKey("Set-Cookie") && queue.pending()==0;
+        assert host.post(chat,player,503,stamp,operation+"3",true,true).get("code").getAsString().equals("WORLD_PAUSED");
+        var paused=host.post(invalid,player,503,stamp,operation);
+        assert paused.get("code").getAsString().equals("WORLD_PAUSED");
+        var health = new Exchange(new JsonObject());
+        health.asset = "/health";
+        var probe = HttpApiServer.class.getDeclaredMethod("handleHealth",HttpExchange.class);
+        probe.setAccessible(true);
+        probe.invoke(host.runtime.http(),health);
+        assert health.code==200 && health.output.toString(StandardCharsets.UTF_8).contains("PAUSED");
+        queue.sample(false);
+        host.post(invalid,player,503,stamp,operation);
+        queue.endTick(queue.status());
+        assert host.post(invalid,player,409,stamp,operation).get("code").getAsString().equals("STALE_ACTION");
+        assert host.post(chat,player,409,stamp,operation+"3",true,true).get("code").getAsString().equals("STALE_ACTION");
+        host.post(invalid,player,400,queue.worldRunId+":1",operation+"2");
+        assert new QuestHttpCheck(player,true).runtime.auth().sessionFromCookieHeader(AuthService.SESSION_COOKIE+"="+host.session.id)==null;
+        System.out.println("PASS integrated authentication, health, pause, duplicate and stale HTTP actions, session isolation");
+
         QuestHttpCheck http = new QuestHttpCheck(player);
+        JsonObject retired = new JsonObject();
+        retired.addProperty("type", "guide.save");
+        retired.addProperty("choice", "home:1");
+        assert http.post(retired, player, 400, null, null).get("error").getAsString().contains("Unknown action type");
+        System.out.println("PASS retired guide preference rejected as unknown action");
+        http.post(chat,player,409,null,null,true,true);
+        http.post(chat,null,409,null,operation,true,true);
+        assert http.post(chat,player,409,null,operation,true,true).get("code").getAsString().equals("DUPLICATE_ACTION");
+        System.out.println("PASS chat HTTP authentication, actor, duplicate send, pause and stale stamp");
         var assets = new AssetIndex();
         var temp = Path.of("textures-test").toAbsolutePath();
         var sample = temp.resolve("assets/fixture/textures/items/test.png");

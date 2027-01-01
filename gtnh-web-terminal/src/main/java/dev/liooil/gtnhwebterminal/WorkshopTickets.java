@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import cpw.mods.fml.common.Loader;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.ChunkCoordIntPair;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
@@ -16,15 +17,24 @@ import net.minecraftforge.common.ForgeChunkManager.Ticket;
 /** One NORMAL ticket per running workshop. Never retain a ticket merely because Forge saved it. */
 final class WorkshopTickets implements ForgeChunkManager.OrderedLoadingCallback {
     private static final Map<UUID, Ticket> held = new HashMap<>();
-    private static boolean su;
+    private static boolean su, waiting;
 
     static void install() {
         su = Loader.isModLoaded("serverutilities");
         ForgeChunkManager.setForcedChunkLoadingCallback(GtnhWebTerminal.instance, new WorkshopTickets());
     }
 
+    static void checkServer(MinecraftServer server) {
+        if (!su) return;
+        try { waiting = NativeClaims.initializing(server); }
+        catch (RuntimeException | LinkageError incompatible) { waiting = true; }
+    }
+
+    static boolean waiting() { return waiting; }
+
     static boolean clear(ChunkCoordIntPair pos) {
         if (!su) return true;
+        if (waiting) return false;
         try {
             return NativeClaims.clear(pos);
         } catch (RuntimeException | LinkageError incompatible) {
@@ -78,6 +88,8 @@ final class WorkshopTickets implements ForgeChunkManager.OrderedLoadingCallback 
         Ticket ticket = held.remove(id);
         if (ticket != null) ForgeChunkManager.releaseTicket(ticket);
     }
+
+    static void discard() { held.clear(); waiting = false; }
 
     static void stop() {
         for (UUID id : held.keySet().toArray(new UUID[0])) release(id);

@@ -1,11 +1,26 @@
 'use strict';
-// Read-only guide. Never infer a recipe by name or use a lookup as an inventory action.
-window.itemGuide = (() => {
-  const dialog = $('#itemDialog'), tip = $('#itemTip'), body = $('#recipeBody');
+// Inspect one real slot. The server verifies its stamp on every page.
+window.SlotRecipes = (() => {
+  const dock = $('#dockBody'), tip = $('#itemTip');
+  const panel = document.createElement('section');
+  panel.id = 'slotRecipes';
+  panel.className = 'panel';
+  panel.setAttribute('aria-label','槽位配方');
+  panel.innerHTML = `
+    <div id="facts"></div>
+    <div id="directions" class="row">
+      <button id="sources">来源 <kbd>R</kbd></button>
+      <button id="uses">用途 <kbd>U</kbd></button>
+      <button id="dismissRecipes" aria-label="关闭配方">关闭</button>
+    </div>
+    <div id="recipeBody" aria-live="polite"></div>
+    <div class="pager row"><span id="pageNo"></span><button id="prevPage">上一页</button><button id="nextPage">下一页</button></div>`;
+  const field = id => panel.querySelector('#' + id);
+  const body = field('recipeBody');
   let current, pending, hovered, next, offsets = [0];
   const clean = value => esc(String(value ?? '').replace(/§[0-9A-FK-OR]/gi, ''));
   const resolve = (from,index) => from === "player" ? slotAt(index) : byId(from)?.slots.find(s => s.index === index);
-  function describe(s,compact) {
+  function describe(s) {
     const details = [];
     if (s.material) details.push(`材料：${clean(s.material)}`);
     if (s.durability) details.push(`耐久 ${num(s.durability.remaining)} / ${num(s.durability.max)}`);
@@ -15,7 +30,7 @@ window.itemGuide = (() => {
     if (s.maxStack > 1) details.push(`每组最多 ${s.maxStack}`);
     const extras = (s.enchants || []).map(v => `<span class="ench">${clean(v)}</span>`).join(" ");
     const lore = (s.lore || []).map(v => `<p class="lore">${clean(v)}</p>`).join("");
-    return `<div class="identity">${icon(s,"guide-icon")}<div><b ${compact ? "" : 'id="itemTitle"'}>${clean(s.label)} ×${s.count}</b>
+    return `<div class="identity">${icon(s,"stack-icon")}<div><b>${clean(s.label)} ×${s.count}</b>
       <code>${esc(s.item)}:${s.meta}</code></div></div><div class="attributes">${details.join("　·　")}</div>${extras}${lore}`;
   }
   function ingredient(s) {
@@ -35,16 +50,26 @@ window.itemGuide = (() => {
   }
   function hideTip() { hovered = null; tip.hidden = true; }
   function showTip(el) {
-    if (!el || dialog.open || state.dragging || locked()) return;
+    if (!el || state.dragging || locked()) return;
     const s = resolve(el.dataset.inspect,Number(el.dataset.index)); if (!s?.count) return;
     hovered = el;
-    tip.innerHTML = describe(s,true) + '<div class="tip-foot">R 来源　 U 用途　 右键 详情</div>';
+    tip.innerHTML = describe(s) + '<div class="tip-foot">R 来源　 U 用途　 右键 详情</div>';
     tip.hidden = false; const rect = el.getBoundingClientRect();
     const top = rect.bottom + 8 + tip.offsetHeight < innerHeight ? rect.bottom + 8 : rect.top - tip.offsetHeight - 8;
     tip.style.top = Math.max(6,top) + 'px'; tip.style.left = Math.max(6,Math.min(rect.left,innerWidth-tip.offsetWidth-6)) + 'px';
   }
   function stop() { pending?.abort(); pending = null; }
-  function close() { hideTip(); stop(); current = null; if (dialog.open) dialog.close(); }
+  function close() {
+    hideTip();
+    if (!current) return false;
+    stop();
+    panel.remove();
+    body.replaceChildren();
+    field('facts').replaceChildren();
+    dock.scrollTop = current.scroll;
+    current = null;
+    return true;
+  }
   function refresh() {
     if (hovered && (!hovered.isConnected || !hovered.dataset.inspect || locked())) hideTip();
     if (current && current.slot.stamp !== resolve(current.from,current.slot.index)?.stamp) {
@@ -56,16 +81,16 @@ window.itemGuide = (() => {
     const {from,slot} = current; const controller = pending = new AbortController();
     const timer = setTimeout(() => controller.abort(),8000);
     current.uses = uses;
-    $('#uses').setAttribute('aria-pressed',String(uses)); $('#sources').setAttribute('aria-pressed',String(!uses));
-    $('#prevPage').disabled = $('#nextPage').disabled = true; $('#pageNo').textContent = '';
+    field('uses').setAttribute('aria-pressed',String(uses)); field('sources').setAttribute('aria-pressed',String(!uses));
+    field('prevPage').disabled = field('nextPage').disabled = true; field('pageNo').textContent = '';
+    dock.scrollTop = 0;
     body.textContent = '正在查询服务器配方…'; body.scrollTop = 0;
     try {
       const {result} = await request('recipes',{from,fromSlot:slot.index,expectedFrom:slot.stamp,uses,offset:pages.at(-1)},controller.signal);
       if (pending !== controller) return;
       offsets = pages; next = result.nextOffset;
       body.innerHTML = result.recipes.map(recipe).join('') || '<p class="empty">在已支持的配方中没有找到匹配项。</p>';
-      body.insertAdjacentHTML("beforeend",'<p class="scope">仅列出研磨、熔炉和可解析的合成配方。可替代材料只展示一种示例，配方不代表当前可制作。</p>');
-      $('#pageNo').textContent = `第 ${pages.length} 页`; $('#prevPage').disabled = pages.length < 2; $('#nextPage').disabled = !result.more;
+      field('pageNo').textContent = `第 ${pages.length} 页`; field('prevPage').disabled = pages.length < 2; field('nextPage').disabled = !result.more;
     } catch (err) {
       if (pending !== controller) return;
       if (err.status === 401) return showGate('会话已过期，请重新登录。');
@@ -73,16 +98,13 @@ window.itemGuide = (() => {
     } finally { clearTimeout(timer); if (pending === controller) pending = null; }
   }
   function open(from,slot,uses=false) {
-    if (!slot?.count || locked() || state.dragging) return;
-    hideTip(); current = {from,slot,uses};
-    $('#facts').innerHTML = describe(slot,false);
-    if (typeof guidance!=='undefined' && guidance) {
-      const source=document.createElement('button');
-      source.type='button'; source.textContent='来源与用途';
-      source.onclick=()=>{close(); guidance.lookup(slot.item);};
-      $('#facts').append(source);
-    }
-    dialog.showModal(); query(uses);
+    if (!slot?.count || locked() || state.dragging || $('#dock').hidden) return;
+    hideTip();
+    current = {from,slot,uses,scroll:current?.scroll ?? dock.scrollTop};
+    field('facts').innerHTML = describe(slot);
+    if (!panel.isConnected) dock.prepend(panel);
+    field(uses ? 'uses' : 'sources').focus({preventScroll:true});
+    query(uses);
   }
   function fromElement(el,uses) {
     const from = el.dataset.inspect; open(from,resolve(from,Number(el.dataset.index)),uses);
@@ -103,21 +125,19 @@ window.itemGuide = (() => {
     if (el) fromElement(el,el.dataset.inspect !== 'player');
   });
   document.addEventListener('keydown',e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat || e.target.matches('input,select,textarea,[contenteditable]')) return;
+    if (shortcutBlocked(e) || $('#questAtlas').open) return;
     const key = e.key.toLowerCase(); if (key === 'escape') { hideTip(); return; }
     if (key !== 'r' && key !== 'u') return;
     const uses = key === 'u';
     const el = hovered || e.target.closest('[data-inspect]');
-    if (dialog.open) query(uses); else if (el) fromElement(el,uses); else open('player',state.selected,uses);
+    if (el) fromElement(el,uses);
+    else if (current) query(uses);
+    else open('player',state.selected,uses);
   });
   $('#inspectItem').onclick = () => open('player',state.selected);
-  $('#sources').onclick = () => query(false); $('#uses').onclick = () => query(true);
-  $('#prevPage').onclick = () => query(current.uses,offsets.slice(0,-1));
-  $('#nextPage').onclick = () => query(current.uses,[...offsets,next]);
-  $('#closeItem').onclick = close; dialog.oncancel = close;
-  dialog.onclick = e => {
-    if (e.target !== dialog) return; const r = dialog.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
-  };
+  field('sources').onclick = () => query(false); field('uses').onclick = () => query(true);
+  field('prevPage').onclick = () => query(current.uses,offsets.slice(0,-1));
+  field('nextPage').onclick = () => query(current.uses,[...offsets,next]);
+  field('dismissRecipes').onclick = close;
   return {close,refresh};
 })();

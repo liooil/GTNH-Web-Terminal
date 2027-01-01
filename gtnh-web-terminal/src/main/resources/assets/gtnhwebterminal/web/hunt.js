@@ -82,7 +82,7 @@
     const worn = picker('unequip','卸下','选择已穿盔甲');
     const repair=picker('repair','合修两件','选择要消耗的两件同类装备');
     let pairs=[];
-    const hint=el('small','hunt-note','工坊可补做剑盾，背包有两件同类、无标签的可修装备时可合修。武器与盾牌需确认才生效。穿甲、换武器和进食都耗一回合。拉弓后下一步须放箭。');
+    const hint=el('small','hunt-note','武器与盾牌需确认。战斗中换装、进食各耗一回合，拉弓后须放箭。');
     root.replaceChildren(banner,route,row,intent,note,moves,message,loadout,recovery,kit,hint);
 
     function choices(picker, slots, empty, blocked) {
@@ -153,13 +153,13 @@
           (shield?' · '+desc(shield)+' 挡 '+h.block:'')+(h.bow?' · 箭 '+h.ammo:''),h.interval,h.cooldown);
       enemy((h.enemyName||'未知')+' · '+(levels[h.difficulty]||''),h.spiderHealth||0,h.spiderMax||1,
         '攻击 '+number(h.spiderDamage)+' · 减伤后 '+number(h.afterArmor)+' · 防守 '+number(h.guardLoss),h.spiderInterval,h.spiderCooldown);
-      intent.textContent=free?'先选路线，再侦察。每次只遭遇一个目标。':
+      intent.textContent=free?'':
         '第 '+((h.turn||0)+1)+'/30 回合 · 距离 '+h.distance+' / 4 · 敌方将'+h.intent+(h.pinned?' · 缠身，无法进退':'');
       note.textContent=!h.canPlay?'需要可行动的生存角色。':stale?'原装备槽位已改变，重新选择或撤离。':
         h.pendingLoot?'背包空间不足，整组已保留。腾出格子再领取。':
         free?(h.health<=1?'生命过低，请先吃饭休养。':h.difficulty==='PEACEFUL'?'和平难度无法侦察。':'侦察消耗体力。绕行需休整 40 tick，撤离 80 tick。'):
         '可能掉落 '+h.potential+'。'+(scout?'迎战保持距离。伏击消耗 3 疲劳，需饱食度 ≥ 7，可抢先一拍。':
-        '进退一格，后退避近击。防守减半伤害、挡扑缠。每步耗体力，等待不跳过敌方意图。'+(h.bow&&!h.ammo?' 缺少普通箭。':''));
+        '防守减伤并挡扑缠。等待时敌方仍会行动。'+(h.bow&&!h.ammo?' 缺少普通箭。':''));
       if(!pending&&!message.dataset.error)message.textContent=(h.state==='victory'?'战斗胜利 · '+h.enemyName+' · ':'')+
         (h.note||'')+(h.turn?'  /  造成 '+number(h.dealt)+' · 受到 '+number(h.taken):'');
       const slots = bag.slots.filter(s=>s.count > 0 && s.index < 36);

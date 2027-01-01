@@ -18,6 +18,7 @@ const playerName = process.env.GTW_NEW_PLAYER || ('UiNew' + String(Date.now()).s
     await page.fill('#playerName', playerName);
     await page.locator('#offlineForm button[type=submit]').click();
     await page.waitForSelector('#app:not([hidden])', { timeout: 10000 });
+    await page.click('[data-work=Logistics]');
     await page.waitForSelector('#bpNotice button[data-act="bpInit"]', { timeout: 10000 });
     const notice = await page.locator('#bpNotice').innerText();
     console.log('new player:', playerName, '| notice:', notice.replace(/\n/g, ' ').slice(0, 180));
@@ -34,7 +35,9 @@ const playerName = process.env.GTW_NEW_PLAYER || ('UiNew' + String(Date.now()).s
     if (!after.inventory.exists || after.inventory.source !== 'playerdata') throw new Error('initialized inventory not persisted');
     // The newly created empty backpack is not a preview: take the real chest's logs into it via UI.
     const take = page.locator('article.container .slot button', { hasText: '取到背包' }).first();
+    await page.click('[data-work=Inspect]');
     await take.click();
+    await page.click('[data-work=Logistics]');
     await page.waitForFunction(() => document.querySelector('#bpMeta').innerText.includes('1/37 格'), null, { timeout: 10000 });
     console.log('after take from chest:', await page.locator('#bpMeta').innerText());
     if (!(await page.locator('#backpack .bp-slot', { hasText: '橡木' }).count())) throw new Error('new backpack did not accept the chest transfer');

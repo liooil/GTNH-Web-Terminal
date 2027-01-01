@@ -21,14 +21,107 @@ function activity(text) {
   if ($('#activity').childElementCount > 10) $('#activity').lastChild.remove();
 }
 
+// Only integrated hosts advertise this context. A page never adopts another world's stamp.
+const game = { run:'', sequence:0, page:'', action:0, checking:false, reloading:false, manual:false };
+function actionId() {
+  game.page ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+  return game.page + ':' + (++game.action);
+}
+function suspendGame(message, manual = false) {
+  game.manual ||= manual;
+  const banner = $('#gameStatus');
+  banner.textContent = message;
+  banner.hidden = false;
+  if (state.suspended) return;
+  state.suspended = true;
+  $('#app').inert = true;
+  $('#gate').inert = true;
+  state.read?.abort(); state.read = null;
+  if (state.player) {
+    window.TerminalChat?.stop();
+    state.dragging = false;
+    clearSelection();
+    workshop.reset(); // closes the quest dialog and stops held inputs and their timers
+    platformPanel.reset();
+    window.SlotRecipes?.close();
+    $('#connection').textContent = '已暂停操作';
+    $('#connection').className = '';
+  }
+}
+
+function observeGame(data) {
+  if (game.manual || game.reloading) return;
+  if (game.run && data.worldRunId !== game.run) {
+    suspendGame('原世界已退出，请刷新页面并确认当前世界。', true);
+    return;
+  }
+  if (!data.worldRunId) return;
+  if (!game.run) {
+    game.run = data.worldRunId;
+    game.sequence = data.pauseSequence;
+    setInterval(checkGame, 1000);
+  }
+  if (data.gameState !== 'READY') {
+    const text = { PAUSED:'游戏已暂停，返回游戏后继续。', RESYNC:'正在等待游戏同步…',
+      BUSY:'游戏暂未响应，正在等待服务端…', STOPPING:'世界正在关闭。' };
+    suspendGame(text[data.gameState] || '正在等待游戏…');
+  } else if (state.suspended || game.sequence !== data.pauseSequence) {
+    if (state.player) {
+      // Discard every old continuation, including init -> claim and pending previews.
+      // The new GET probes /me and completes both reads before locked() can become false.
+      suspendGame('游戏已恢复，正在重新同步身份、背包和工厂…');
+      game.reloading = true;
+      location.reload();
+    } else {
+      game.sequence = data.pauseSequence;
+      state.suspended = false;
+      $('#gate').inert = $('#app').inert = false;
+      $('#gameStatus').hidden = true;
+    }
+  }
+}
+
+async function checkGame() {
+  if (!game.run || game.checking || game.manual || game.reloading) return;
+  game.checking = true;
+  try {
+    const res = await fetch('/health', {cache:'no-store', signal:AbortSignal.timeout(4000)});
+    if (!res.ok) throw new Error();
+    observeGame(await res.json());
+  } catch { suspendGame('暂时无法连接世界，正在等待恢复。请勿重复提交。'); }
+  finally { game.checking = false; }
+}
+
 async function request(path, body, signal) {
+  const business = path !== 'auth/logout';
+  const chatRead = path === 'chat' && body?.type !== 'send';
+  if (business && state.suspended) throw new Error('游戏尚未恢复同步');
   const opts = { cache:'no-store', signal:signal || AbortSignal.timeout(10000) };
   if (body) Object.assign(opts, { method:'POST', headers:{ 'Content-Type':'application/json',
     'X-GTWeb-Player':state.player.uuid }, body:JSON.stringify(body) });
-  const res = await fetch('/api/v1/' + path, opts);
-  const data = await res.json();
+  if (!game.run && path === 'chat' && body?.type === 'send') opts.headers['X-GTWeb-Action'] = actionId();
+  if (game.run && business) {
+    opts.headers ||= {};
+    opts.headers['X-GTWeb-Run'] = game.run + ':' + game.sequence;
+    if (body) opts.headers['X-GTWeb-Action'] = actionId();
+  }
+  let res, data;
+  try {
+    res = await fetch('/api/v1/' + path, opts);
+    data = await res.json();
+  } catch (error) {
+    if (game.run && business && body && !chatRead && path !== 'recipes' && !signal?.aborted && !state.suspended)
+      suspendGame('操作结果未确认，请刷新并核对实际状态，勿重复提交。', true);
+    throw error;
+  }
+  if (game.run && business) {
+    if ((!chatRead && data.code === 'UNCONFIRMED') || data.code === 'PAGE_LIMIT')
+      suspendGame(data.code === 'PAGE_LIMIT' ? data.error : '操作结果未确认，请刷新核对，勿重复提交。', true);
+    else if (data.gameState) observeGame(data);
+    if (state.suspended) throw new Error('已暂停操作，请等待同步');
+  }
   if (!res.ok || data.ok === false) throw Object.assign(new Error(data.error || 'HTTP ' + res.status), {status:res.status});
-  if (path === 'actions' && body && !['guide.save','mine.list','craft.search','ranch.status','craft.menu','craft.plan'].includes(body.type) && !body.type?.startsWith('quest.')) {
+  if (path === 'actions' && body && !['mine.list','craft.search','ranch.status','craft.menu','craft.plan'].includes(body.type) && !body.type?.startsWith('quest.')) {
     if (data.result?.questWarning) toast(data.result.questWarning, true);
     window.QuestAtlas?.changed();
   }
@@ -43,8 +136,9 @@ function stopAutomaticRead() {
     automaticRead.abort();
   }
 }
+// Only a read that applied both responses may authorize follow-up work such as replanning.
 async function sync(minRevision = 0, automatic = false) {
-  if (!state.player || state.dragging) return;
+  if (state.suspended || !state.player || state.dragging) return false;
   const player = state.player;
   state.read?.abort();
   const read = state.read = new AbortController();
@@ -57,19 +151,21 @@ async function sync(minRevision = 0, automatic = false) {
     for (let attempt = 0; snapshot.revision < minRevision && attempt < 6; attempt++) {
       await delay(120); snapshot = await request('snapshot', null, read.signal);
     }
-    if (read !== state.read || player !== state.player || state.dragging) return;
-    if (inventory.uuid !== player.uuid) return showGate('登录身份已改变，请重新登录。');
+    if (read !== state.read || player !== state.player || state.dragging) return false;
+    if (inventory.uuid !== player.uuid) { showGate('登录身份已改变，请重新登录。'); return false; }
     if (!snapshot.ready || snapshot.revision < minRevision) throw new Error('等待新的工厂快照，请刷新');
     state.snapshot = snapshot; state.inventory = inventory; state.error = '';
     if (state.selected && state.selected.stamp !== slotAt(state.selected.index)?.stamp) {
       clearSelection(); toast('选中的物品已变化，请重新选择。', true);
     }
     render();
+    return true;
   } catch (err) {
-    if (read !== state.read || player !== state.player) return;
-    if (err.status === 401) return showGate('会话已过期，请重新登录。');
+    if (read !== state.read || player !== state.player) return false;
+    if (err.status === 401) { showGate('会话已过期，请重新登录。'); return false; }
     state.error = '同步失败，已暂停操作。' + (err.name === 'AbortError' ? '连接超时' : err.message);
     render();
+    return false;
   } finally {
     clearTimeout(timer);
     // Promise.all can reject while the other response is still in flight.
@@ -105,13 +201,13 @@ async function perform(body, init = false) {
       : /Slot has changed|Source slot is empty/.test(err.message) ? '槽位已变化，未移动，请重新选择。'
       : /compatible space/.test(err.message) ? '目标格无法接收。请检查剩余空间、物品类型和数量。'
       : '操作失败：' + err.message;
-    if (err.status === 409) clearSelection(); toast(note,true); activity(note); guidance?.fail(note,err.status);
+    if (err.status === 409) clearSelection(); toast(note,true); activity(note);
   } finally {
     if (player === state.player) { await sync(revision); state.busy = false; render(); }
   }
 }
 
-const locked = () => !state.player || state.busy || !!state.error || !state.snapshot;
+const locked = () => state.suspended || !state.player || state.busy || !!state.error || !state.snapshot;
 const nodes = () => state.snapshot?.nodes || [];
 const byId = id => nodes().find(n => n.id === id);
 const endpoint = id => id === 'player' ? '背包' : byId(id)?.label || id;
@@ -160,8 +256,8 @@ const transfers = (() => {
   function draw() {
     const available = nodes().filter(n => !n.readOnly && ['container','machine'].includes(n.kind));
     $('#transferHint').textContent = available.length
-      ? '点击工厂设备选择目标。只列出可取出的槽位，实际可放入数量由服务器检查。'
-      : '暂无可转移的设备。请先放置箱子或熔炉。背包内可直接点选两格整理。';
+      ? '可点击设备选择目标，放入数量由服务器核验。'
+      : '暂无可转移的设备。';
     const label = n => [n.id, n.label + ' · D' + n.dim + ' / ' + [n.x,n.y,n.z].join(',')];
     const bag = state.inventory?.exists ? [['player','玩家背包']] : [];
     choices(from, [...bag,...available.map(label)], '选择来源');
@@ -259,7 +355,7 @@ function renderSelection() {
     const active = s?.index === Number(el.dataset.slot); el.classList.toggle('selected', active); el.setAttribute('aria-pressed', String(active));
   }
   $('#bpSelected').innerHTML = s ? `<b>已选：${esc(s.label)} ×${s.count}</b>　${esc(s.item)}:${s.meta} · #${s.index}`
-    : '点击或拖动物品整理背包。右键查看详情，R 查来源，U 查用途。';
+    : '右键查看 · R 来源 · U 用途';
   $('#targetItem').hidden = !s || !nodes().some(n => !n.readOnly && (n.kind === 'container' || n.input?.count));
   $('#targetItem').disabled = locked();
   $('#inspectItem').hidden = !s; $('#inspectItem').disabled = locked();
@@ -355,7 +451,8 @@ const platformPanel = (() => {
   function renderPanel() {
     const platforms = state.snapshot?.platforms || [], sites = state.snapshot?.platformSites || [];
     const upgrades = sites.filter(s => s.upgrade).length;
-    $('#platformSummary').textContent = `已有 ${platforms.length} · 可新建 ${sites.length - upgrades} · 可补顶 ${upgrades}`;
+    $('#platformSummary').textContent = [sites.length > upgrades && '可新建 ' + (sites.length - upgrades),
+      upgrades && '可补顶 ' + upgrades].filter(Boolean).join(' · ');
     if (!panel.open || !state.player) { quote = null; build.disabled = true; return; }
     $('#platformBody').hidden = !sites.length; $('#platformEmpty').hidden = !!sites.length;
     if (!sites.length) { quote = null; build.disabled = true; site.value = ''; return; }
@@ -374,9 +471,9 @@ const platformPanel = (() => {
     $('#glassChoice').hidden = !state.snapshot?.progression || !config.roof;
     $('#glassType').disabled = locked() || $('#glassChoice').hidden;
     hint.classList.toggle('open-air', !config.roof);
-    hint.textContent = upgrade ? '只补玻璃顶，保留地板和火把。补顶后可放机器，地面火把占 9 格。'
-      : !config.roof ? '可露天放置工作台、熔炉和箱子。GT 机器需补顶，地面火把占 9 格。'
-      : config.lighting === 'torch' ? '无需萤石。地面火把占 9 格，围栏上的 8 根不占机位。'
+    hint.textContent = upgrade ? '补顶保留地板和火把，地面火把占 9 格。'
+      : !config.roof ? 'GT 机器需补顶，地面火把占 9 格。'
+      : config.lighting === 'torch' ? '地面火把占 9 格。'
       : '顶棚用 16 块萤石替代玻璃，不占机位。围栏仍需 8 根火把。';
     build.textContent = upgrade ? '补玻璃顶' : '建造区块';
     if (locked() || (upgrade && existing?.roof !== false) || !floor.value) {
@@ -403,7 +500,8 @@ const platformPanel = (() => {
     }
     const missing = materials(result.missing), expired = Date.now() >= quote.expires;
     const capacity = config.roof ? result.capacity : 0;
-    update($('#platformCost'), `<b>工业机位 ${capacity}</b>材料预算：` + materials(result.cost).map(t => `<span>${esc(t)}</span>`).join(''));
+    update($('#platformCost'), (capacity ? `<b>工业机位 ${capacity}</b>` : '') +
+      materials(result.cost).map(t => `<span>${esc(t)}</span>`).join(''));
     const messages = [];
     if (result.enabled !== true) messages.push('服主未开启区块建造');
     if (missing.length) messages.push('材料不足：' + missing.join('、'));
@@ -435,9 +533,35 @@ const platformPanel = (() => {
   return {render:renderPanel, reset};
 })();
 
+function shortcutBlocked(e) {
+  return !state.player || !state.snapshot || state.suspended || state.dragging || e.defaultPrevented ||
+    e.repeat || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey ||
+    e.target.isContentEditable || e.target.closest?.('input,select,textarea,[contenteditable]');
+}
+
+function pageShortcut(e) {
+  if (shortcutBlocked(e)) return true;
+  if (e.key === '/' || e.code === 'Slash') {
+    if (!document.querySelector('dialog[open]') && window.TerminalChat?.command()) e.preventDefault();
+    return true;
+  }
+  return e.target.closest?.('#chat') || toggleQuestMap(e) || !!document.querySelector('dialog[open]');
+}
+
+function toggleQuestMap(e) {
+  if (e.code !== 'Backquote' && e.key !== '~' && e.key !== '`') return false;
+  const button = $('[data-work="Quests"]');
+  if ($('#questAtlas').open) window.QuestAtlas.close();
+  else if (!button.hidden && !button.disabled && state.snapshot.progression) button.click();
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
 // Workshop actions share the signed-in identity; never replay a write after a timeout.
 const workshop = (() => {
-  let current = '', placement = null;
+  let current = '', previous = 'Inspect', placement = null;
+  const inFactory = () => current === 'Factory' || current === 'Transfer';
   const jobs = ['Mining','Hunt','Garden','Animals','Craft','Building','Foundry'];
   const buttons = [...$('#workTabs').querySelectorAll('button')];
   const panels = {};
@@ -450,7 +574,6 @@ const workshop = (() => {
       return data.result;
     } catch (error) {
       if (error.status === 401 && state.player === player) showGate('登录已过期');
-      else if (player === state.player && !['ranch.status','craft.menu'].includes(body.type)) guidance?.fail(error.message,error.status);
       throw error;
     }
   }
@@ -461,34 +584,20 @@ const workshop = (() => {
   }
   function panel(key) {
     return panels[key] ||= window[key].mount({root:$('#work'+key),state,request,action,sync,toast,locked,
-      openMap:ensureMap, onPlacement});
+      openMap:ensureMap, showFactory:()=>show('Factory'), onPlacement});
   }
   function reset() {
     window.QuestAtlas?.close();
     for (const p of Object.values(panels)) p.reset();
-    current = ''; placement = null; state.mapFocus = '';
+    current = ''; previous = 'Inspect'; placement = null; state.mapFocus = '';
     transfers.reset();
-    expand(false);
-  }
-  function toolsOnly(only) {
-    $('#studio').classList.toggle('tools-only',only);
-    $('#openTools').setAttribute('aria-expanded',String(!only));
-    $('#openTools').textContent = only ? '返回工厂' : '放大工具';
-  }
-  function expand(full) {
-    if (full || !current) toolsOnly(false);
-    if (full) panels.Mining?.reset();
-    $('#dock').hidden = full;
-    $('#openMap').setAttribute('aria-expanded',String(!full));
-    $('#openMap').textContent = full ? '返回工坊' : '放大工厂';
-    state.view3d?.resize();
   }
   function show(key) {
     if (!state.snapshot) return;
-    guidance?.collapse();
-    if (key === 'Building' || key === 'Transfer') toolsOnly(false);
     if (key !== 'Transfer' && !buttons.some(b => b.dataset.work === key && !b.hidden)) return;
+    window.SlotRecipes?.close();
     if (current !== key) {
+      if (!inFactory() && current) previous = current;
       if (current === 'Mining') panels.Mining?.reset();
       if (key === 'Transfer') {
         panels.Building?.suspend(true);
@@ -496,12 +605,15 @@ const workshop = (() => {
       } else if (current === 'Transfer') panels.Building?.suspend(false);
       current = key;
     }
-    expand(false);
     $('#platformPanel').open = key === 'Platform';
     render();
     $('#dockBody').scrollTop = 0;
+    if (inFactory()) {
+      if (state.view3d) state.view3d.resize();
+      else void ensureMap();
+    }
   }
-  function inspect(id) {
+  function inspect(id, openInspector = true) {
     const n = byId(id);
     if (!n || locked()) return;
     if (placement && n.dim !== 0) return toast('请先退出主世界选址。', true);
@@ -510,7 +622,8 @@ const workshop = (() => {
     if (current === 'Transfer') {
       transfers.target(id);
       show(current);
-    } else show('Inspect');
+    } else if (openInspector) show('Inspect');
+    else render();
   }
   function drawTools() {
     const mode = placement ? (placement.mode === 'remove' ? 'remove' : 'build')
@@ -526,31 +639,25 @@ const workshop = (() => {
     $('#view3d-meta').textContent = placement
       ? (mode === 'remove' ? '拆除' : '建造') + ' · ' + placement.plan + ' · ' + placement.point +
         (placement.pinned ? '' : ' · 点选地面')
-      : current === 'Transfer' ? '转移 · 点设备选目标，在面板确认'
-      : selected ? selected.label + ' · ' + selected.id : '拖动平移 · 滚轮或双指缩放 · 双击聚焦';
+      : current === 'Transfer' ? '物品转移'
+      : selected ? selected.label + ' · ' + selected.id : '拖动平移 · 双击聚焦';
   }
   function build(mode) {
-    show('Building');
-    if (current === 'Building') panels.Building.begin(mode);
+    if (!state.snapshot?.claimed || locked()) return;
+    show('Factory');
+    panel('Building').begin(mode);
   }
   $('#workTabs').onclick = e => {
     const key = e.target.closest('button')?.dataset.work;
-    if (key === 'Quests') window.QuestAtlas.open({request, state, sync});
-    else if (key === 'Building') build();
+    if (key === 'Quests' && state.snapshot?.progression && !state.suspended) window.QuestAtlas.open({request, state, sync});
     else if (key) show(key);
-  };
-  $('#openMap').title = '切换工厂大小 (F)';
-  $('#openMap').onclick = () => expand(!$('#dock').hidden);
-  $('#openTools').onclick = () => {
-    expand(false);
-    toolsOnly(!$('#studio').classList.contains('tools-only'));
   };
   $('#review3d').onclick = () => {
     show('Building');
     $('.bld-summary').scrollIntoView({block:'nearest'});
   };
   $('#openCraft').onclick = () => show('Craft');
-  $('#select3d').onclick = () => { panels.Building?.stopPlacement(); show('Inspect'); };
+  $('#select3d').onclick = () => { panels.Building?.stopPlacement(); show('Factory'); };
   $('#targetItem').onclick = $('#transfer3d').onclick = () => show('Transfer');
   $('#build3d').onclick = () => build('place');
   $('#remove3d').onclick = () => build('remove');
@@ -561,19 +668,23 @@ const workshop = (() => {
     panels.Foundry?.focusNode(byId(state.machine));
   };
   document.addEventListener('keydown', e => {
-    if (!state.player || !state.snapshot || e.defaultPrevented || e.repeat || e.isComposing ||
-        e.altKey || e.ctrlKey || e.metaKey || $('#questAtlas').open || $('#itemDialog').open ||
-        e.target.matches('input,select,textarea,[contenteditable]')) return;
+    if (pageShortcut(e)) return;
     const key = e.key.toLowerCase();
+    if (key === 'f') {
+      e.preventDefault();
+      show(inFactory() ? (buttons.some(b=>b.dataset.work===previous && !b.hidden) ? previous : 'Inspect') : 'Factory');
+      return;
+    }
     if (key === 'escape') {
-      if ($('#dock').hidden) expand(false);
-      else if ($('#studio').classList.contains('tools-only')) toolsOnly(false);
-      else if (placement) panels.Building.stopPlacement();
+      if (window.SlotRecipes?.close()) return;
+      if (current === 'Transfer') show('Factory');
+      else if (placement && (inFactory() || current === 'Building')) panels.Building.stopPlacement();
       else if (!state.busy) { clearSelection(); renderSelection(); }
       return;
     }
     const shortcut = {1:'#select3d',3:'#transfer3d',5:'#plot3d',b:'[data-work="Logistics"]',
-      g:'#build3d',delete:'#remove3d',t:'#rotate3d',f:'#openMap','+':'#zoomIn3d','-':'#zoomOut3d',0:'#recenter3d'}[key];
+      g:'#build3d',delete:'#remove3d',t:'#rotate3d','+':'#zoomIn3d','-':'#zoomOut3d',0:'#recenter3d'}[key];
+    if (!inFactory() && (['+','-','0'].includes(key) || (key==='t' && current!=='Building'))) return;
     if (shortcut && !$(shortcut).hidden) { e.preventDefault(); $(shortcut).click(); }
   });
   function renderClaims(site) {
@@ -589,10 +700,16 @@ const workshop = (() => {
     $('#plotClaim').hidden = !offers.length && !!snap.plotOffers;
     $('#plotClaim').disabled = locked();
     $('#plotClaim').textContent = first ? '申领免费平台并保持加载' : '申领扩建用地并保持加载';
-    $('#plotInfo').textContent = '仅管理在此申领的工坊，不提供防拆保护。暂停可释放加载票。' +
-      (offers.length ? '候选地将在申领时核验。' + (first ? '' : '地板与顶棚另计材料。') :
+    $('#plotInfo').textContent = '申领不提供防拆保护。暂停可释放加载票。' +
+      (offers.length ? (first ? '' : '地板与顶棚另计材料。') :
         rows.length ? '' : '暂无可用位置，请检查服务器工坊配置。');
     const box = $('#plotRows');
+    const total = snap.claims?.length ?? snap.platforms?.length ?? 0;
+    $('#plotBadge').hidden = !total;
+    $('#plotBadge').textContent = total ? '已申领 ' + total + ' 个区块' : '';
+    $('#startTitle').textContent = first && !total ? '建立第一座工坊' : '我的工坊';
+    $('#startTip').hidden = !!snap.claimed;
+    $('#startTip').textContent = total ? '请确认或恢复区块。' : '首次申领免费露天平台，缺少背包时一并建档。';
     const html = rows.map((p,i) => {
       const desc = p.legacy ? '旧平台待确认' : p.active ? (p.built ? '已加载' : '待建造') : p.issue || '已暂停';
       const op = p.legacy ? 'confirm' : p.requested ? 'pause' : 'resume';
@@ -622,7 +739,10 @@ const workshop = (() => {
   function draw(machine) {
     const active = !!state.snapshot?.progression;
     const claimed = active && !!state.snapshot.claimed;
-    if (state.snapshot && !current) current = claimed ? 'Mining' : active ? 'Platform' : 'Inspect';
+    if (state.snapshot && (!current || (!claimed && jobs.includes(current)))) current = active && !claimed ? 'Platform' : 'Factory';
+    const factory = inFactory();
+    $('#map').hidden = !factory;
+    $('#dock').hidden = factory;
     const job = claimed && jobs.includes(current);
     const site = current === 'Platform';
     $('#scopeHint').textContent = active ? '仅显示你的已加载工坊。操作会修改真实存档。' : '未开启个人工坊。';
@@ -644,7 +764,7 @@ const workshop = (() => {
     for (const btn of buttons) {
       const key = btn.dataset.work;
       btn.hidden = key === 'Quests' ? !active : jobs.includes(key) && !claimed;
-      btn.setAttribute('aria-pressed',String(key === current));
+      if (key !== 'Quests') btn.setAttribute('aria-pressed',String(key === (factory ? 'Factory' : current)));
       if (jobs.includes(key)) $('#work'+key).hidden = key !== current;
     }
     drawTools();
@@ -653,71 +773,41 @@ const workshop = (() => {
     if (current !== 'Garden' || !job) panels.Garden?.suspend();
     if (current !== 'Animals' || !job) panels.Animals?.suspend();
     if (!active) { $('#workFurnace').hidden = true; return false; }
-    $('#startTitle').textContent = !claimed ? '建立第一座工坊' : site ? '我的工坊'
-      : buttons.find(b => b.dataset.work === current)?.textContent || '我的工坊';
-    $('#startTip').hidden = claimed && !site && current !== 'Mining';
-    const platforms = state.snapshot.platforms || [];
-    const countGlass = id => (state.inventory?.slots || []).filter(s => s.index < 36 && s.item?.toLowerCase() === id && !s.meta).reduce((n,s)=>n+s.count,0);
-    const glass = countGlass('tconstruct:glassblock'), vanilla = countGlass('minecraft:glass');
-    $('#plotBadge').textContent = claimed ? `${platforms.length} 个区块 · 透明玻璃 ${glass} / 256 · 普通玻璃 ${vanilla}` : '16 × 16 · 每人一次';
-    $('#startTip').textContent = !claimed && state.snapshot?.claims?.length ? '请在下方确认或恢复你的区块。' : !claimed ? '首次领取会建立空白背包和露天平台。包含草方块、木栅栏和 17 根火把，不赠送物品。'
-      : !platforms.length ? '等待你的平台加载。' : platforms.some(p=>p.roof) ? '防雨顶棚已建成。可以继续扩建。'
-      : !nodes().some(n=>n.visualType==='bench') ? '先探索寻找原木，再按住采集原木和砂砾，在合成中心制作工作台，再到「蓝图」放置。'
-      : !nodes().some(n=>n.visualType==='furnace') ? '用合适的镐采集圆石，再合成并放置熔炉。'
-      : !nodes().some(n=>n.visualType==='smeltery') ? '查看炉的原料与燃料槽。可先试烤马铃薯，或在蓝图核对冶炼炉材料。'
-      : '在合成中心制作玻璃粉，进入「冶炼浇铸」铸出透明玻璃。备齐 256 块后，展开「新建区块 / 补顶」。';
     if (!claimed) return false;
     if (job) panel(current).render();
     if (current !== 'Building') panels.Building?.render();
     panel('Furnace').render();
     return furnace;
   }
-  function navigate(key,query) {
-    if (key === 'Building') return build('place');
-    if (key === 'Inspect') {
-      const furnace = nodes().find(n=>n.visualType==='furnace'&&!n.readOnly);
-      if (furnace && !locked()) return inspect(furnace.id);
-    }
-    if (['farm','trail','kitchen','table'].includes(key)) {
-      panel('Garden').jump(key);
-      show('Garden');
-    } else if (['wild','yard'].includes(key)) {
-      panel('Animals').jump(key);
-      show('Animals');
-    } else {
-      show(key);
-      if (key==='Craft' && current===key && query) panel(key).find(query);
-    }
-  }
-  return {draw,reset,inspect,navigate};
+  return {draw,reset,inspect};
 })();
 
-const guidance=window.FieldGuide?.mount({root:$('#fieldGuide'),state,go:workshop.navigate,request,sync});
 function render() {
-  if (!state.player) return;
+  if (!state.player || state.suspended) return;
   platformPanel.render();
-  window.itemGuide?.refresh();
+  window.SlotRecipes?.refresh();
   $('#connection').className = locked() ? '' : 'live';
   $('#connection').textContent = state.error ? '未同步' : state.busy ? '提交中' : !state.snapshot ? '连接中' : $('#auto').checked ? '已连接' : '手动同步';
   $('#warning').hidden = !state.error; $('#warning').textContent = state.error;
   $('#refresh').disabled = $('#logout').disabled = state.busy;
   $('#revision').textContent = state.snapshot ? '#' + state.snapshot.revision : '';
   const machine = picker('machine','machine'), chest = picker('container','chest');
-  $('#factoryStats').textContent = state.snapshot ? `${state.snapshot.platforms?.length || 0} 区块　${nodes().filter(n=>n.kind==='machine').length} 设备　${nodes().filter(n=>n.kind==='container').length} 箱子` : '';
+  $('#factoryStats').textContent = state.snapshot ? [[state.snapshot.platforms?.length,'平台'],
+    [nodes().filter(n=>n.kind==='machine').length,'设备'],[nodes().filter(n=>n.kind==='container').length,'箱子']]
+    .filter(([count])=>count).map(([count,name])=>count+' '+name).join('　') : '';
   if (!byId(state.mapFocus)) state.mapFocus = '';
   renderBag();
   const hasFurnace = workshop.draw(machine);
-  guidance?.render();
   update($('#containers'), !chest ? '<p class="empty">已加载的机器附近没有箱子</p>' :
     `<article class="container"><div class="row"><b>${esc(chest.label)}</b><span class="coords">${chest.slots.length} / ${chest.capacity} 格</span></div>
-      <div class="list">${rows(chest,machine) || '<p class="empty">箱子是空的，可以从背包存入物品。</p>'}</div></article>`);
+      <div class="list">${rows(chest,machine) || '<p class="empty">空箱</p>'}</div></article>`);
   if (hasFurnace) update($('#machines'),'');
-  else if (state.snapshot?.progression && machine?.visualType === 'smeltery') update($('#machines'),'<p class="hint">在「冶炼浇铸」中操作控制器。</p>');
+  else if (state.snapshot?.progression && machine?.visualType === 'smeltery') update($('#machines'),'');
   else if (!machine) update($('#machines'),'<p class="empty">没有已加载的设备</p>');
   else if (machine.readOnly) {
     const m = machine, e = m.energy;
     update($('#machines'), `<article class="machine selected"><div class="row"><b>${esc(m.label)}</b><span class="coords">只读</span></div>
-      <p class="coords">D${m.dim} · ${m.x}, ${m.y}, ${m.z} · ${m.visualType === 'bench' && state.snapshot.claimed ? '可用于工坊配方' : '此设备当前仅支持查看'}</p>
+      <p class="coords">D${m.dim} · ${m.x}, ${m.y}, ${m.z}</p>
       ${e?.capacity > 0 ? meter('储能',e.stored,e.capacity,'EU','energy') : ''}</article>`);
   }
   else {
@@ -822,6 +912,7 @@ $('#dimension3d').onchange = e => {
       var res = await fetch('/api/v1/auth/mode', { cache: 'no-store' });
       var mode = await res.json();
       if (!res.ok || !mode.ok) throw new Error((mode && mode.error) || ('HTTP ' + res.status));
+      observeGame(mode);
       state.authMode = mode;
       loading.hidden = true;
       if (mode.onlineMode) {
@@ -848,10 +939,10 @@ function rememberPlayer(name) {
   try { window.localStorage.setItem(PLAYER_KEY, name); } catch (_) { /* Storage unavailable; do not fail login. */ }
 }
 function showGate(message) {
-  guidance?.reset();
+  window.TerminalChat?.stop();
   workshop.reset();
   platformPanel.reset();
-  window.itemGuide?.close();
+  window.SlotRecipes?.close();
   state.read?.abort(); state.read = null; state.loginAttempt++; closeMap(); clearSelection();
   Object.assign(state,{player:null,inventory:null,snapshot:null,machine:'',chest:'',busy:false,error:'',dragging:false});
   $('#filter').value = ''; $('#app').hidden = $('#userbar').hidden = $('#bpBody').hidden = true;
@@ -864,14 +955,19 @@ function showApp(player) {
   if (player.offline === true) rememberPlayer(player.name);
   $('#playerName').value = '';
   state.player = player; $('#whoName').textContent = player.name; $('#whoBadges').textContent = player.offline ? '本地身份' : 'Microsoft';
-  $('#gate').hidden = true; $('#userbar').hidden = $('#app').hidden = false; render(); void ensureMap(); sync();
+  $('#gate').hidden = true; $('#userbar').hidden = $('#app').hidden = false;
+  if (state.suspended) return;
+  window.TerminalChat?.start({state, request, showGate});
+  render(); void ensureMap(); sync();
 }
   async function offlineLogin() {
-    if (state.authBusy) return;
+    if (state.authBusy || state.suspended) return;
     var input = $('#playerName');
     var name = String(input.value || '').trim();
     if (!name) { $('#authError').textContent = '请输入 Minecraft 玩家名。'; input.focus(); return; }
     state.authBusy = true;
+    const submit = $('#offlineForm button[type=submit]');
+    submit.disabled = true;
     $('#authError').textContent = '正在以玩家 ' + name + ' 登录…';
     try {
       var res = await fetch('/api/v1/auth/offline', {
@@ -885,13 +981,16 @@ function showApp(player) {
       activity('已以玩家 ' + data.player.name + ' 身份进入（offline-mode）。');
     } catch (err) {
       $('#authError').textContent = '登录失败：' + (err && err.message ? err.message : String(err));
-    } finally { state.authBusy = false; }
+    } finally {
+      state.authBusy = false;
+      submit.disabled = false;
+    }
   }
 
   function delay(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
   async function startMicrosoftLogin() {
-    if (state.authBusy) return;
+    if (state.authBusy || state.suspended) return;
     state.authBusy = true;
     $('#msStart').disabled = true;
     var attempt = ++state.loginAttempt;
@@ -925,6 +1024,7 @@ function showApp(player) {
     while (attempt === state.loginAttempt && !state.player) {
       await delay(interval * 1000);
       if (attempt !== state.loginAttempt || state.player) return;
+      if (state.suspended) continue;
       var res, data;
       try {
         res = await fetch('/api/v1/auth/microsoft/poll/' + encodeURIComponent(flowId), { cache: 'no-store' });
@@ -964,6 +1064,7 @@ async function logout() {
       var res = await fetch('/api/v1/me', { cache: 'no-store' });
       if (res.ok) {
         var data = await res.json();
+        if (data?.ok) observeGame(data);
         if (data && data.ok && data.authenticated && data.player) { showApp(data.player); return; }
       }
     } catch (ignored) {}
@@ -1007,7 +1108,7 @@ bag.ondrop = e => {
   e.preventDefault(); state.dragging = false; choose(slotAt(Number(el.dataset.slot)));
 };
 bag.ondragend = () => { state.dragging = false; };
-function poll() { if (!document.hidden && state.player && !state.busy && !state.read && $('#auto').checked) sync(0, true); }
+function poll() { if (!state.suspended && !document.hidden && state.player && !state.busy && !state.read && $('#auto').checked) sync(0, true); }
 document.addEventListener('visibilitychange', () => document.hidden ? stopAutomaticRead() : poll());
 window.addEventListener('pagehide', () => { state.read?.abort(); state.read = null; });
 setInterval(poll,1500); bootstrap();

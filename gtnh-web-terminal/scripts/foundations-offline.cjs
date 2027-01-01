@@ -5,7 +5,10 @@ const {execFileSync} = require('node:child_process'), assert = require('node:ass
 const base = path.resolve(__dirname,'..'), src = path.join(base,'src/main/java/dev/liooil/gtnhwebterminal');
 const java = name => fs.readFileSync(path.join(src,name+'.java'),'utf8');
 const all = fs.readdirSync(src).filter(n=>n.endsWith('.java')).map(n=>java(n.slice(0,-5))).join('\n');
-assert.doesNotMatch(all,/resetUpdateEntityTick|PlatformGuard|BlockEvent\.PlaceEvent|loadedTileEntityList|new EntityPlayerMP\(|PlayerLoggedInEvent/);
+// The only login observer may notify chat. No placement, inventory changes or progression on login.
+const presence = /public void login\(PlayerEvent\.PlayerLoggedInEvent event\) \{\s*if \(Thread\.currentThread\(\) == serverThread\) chat\.presence\(event\.player, true\);\s*\}/;
+assert.match(java('WebTerminalRuntime'),presence);
+assert.doesNotMatch(all.replace(presence,''),/resetUpdateEntityTick|PlatformGuard|BlockEvent\.PlaceEvent|loadedTileEntityList|new EntityPlayerMP\(|PlayerLoggedInEvent/);
 assert.doesNotMatch(java('SnapshotCollector'),/playerEntityList|\.worldServers\s*;|"players"/);
 assert.doesNotMatch(java('PlayerInventoryAccess'),/addProperty\("source"/);
 assert.doesNotMatch(java('QuestEngine'),/openOffline|func_152357_F|正在游戏中|\.setComplete\(/);
@@ -15,7 +18,7 @@ assert.match(java('ServerActions'),/getMetaTileID\(\) != requireInt\(request, "e
 assert.match(java('ServerActions'),/isAllowedToWork\(\) != requireBoolean\(request, "expectedWorking"\)/);
 assert.match(java('QuestEngine'),/if \(!PlotClaims.claimed\(server, due\)\) return/);
 assert.match(java('NativeClaims'),/getChunk\(new ChunkDimPos\(pos.chunkXPos, pos.chunkZPos, 0\)\) == null/);
-console.log('PASS source guards: no placement/login hook, global tick reset, roster, global tile scan, avatar template or quest presence gate');
+console.log('PASS source guards: chat-only login notification, no placement hook, global tick reset, roster, global tile scan, avatar template or quest presence gate');
 const gradle = process.env.GRADLE_USER_HOME || path.join(os.homedir(),'.gradle');
 const modules = path.join(gradle,'caches/modules-2/files-2.1');
 const jars = fs.readdirSync(modules,{recursive:true}).filter(x=>/^(gson-2.2.4|guava-17.0|log4j-api-2.0-beta9-fixed|commons-lang3-3.3.2)\.jar$/.test(path.basename(x))).map(x=>path.join(modules,x));
@@ -68,7 +71,7 @@ try {
  for(const [k,v] of Object.entries(stub))fs.writeFileSync(path.join(tmp,k+'.java'),v);
  const run=(exe,args)=>execFileSync(path.join(bin,exe),args,{cwd:tmp,stdio:'inherit',windowsHide:true});
  run('javac',['-proc:none','-encoding','UTF-8','-classpath',cp,'-d','.',...Object.keys(stub).map(x=>x+'.java'),
-    ...['PlotClaims','WorkshopTickets','GuidePreferences'].map(x=>path.join(src,x+'.java')),path.join(__dirname,'ClaimCheck.java'),path.join(__dirname,'MigrationCheck.java')]);
+    ...['PlotClaims','WorkshopTickets'].map(x=>path.join(src,x+'.java')),path.join(__dirname,'ClaimCheck.java'),path.join(__dirname,'MigrationCheck.java')]);
  if(process.argv[2]==='--migration'){
    const world=path.resolve(process.argv[3]);
    fs.copyFileSync(path.join(world,'data/gtnhwebterminal_plots.dat'),path.join(tmp,'plots.dat'));

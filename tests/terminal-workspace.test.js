@@ -13,6 +13,11 @@ it('binds the workspace controls to one persistent factory canvas', () => {
   expect(html.indexOf('id="factory3d"')).toBeLessThan(html.indexOf('id="dock"'));
   expect(html).toContain('aria-controls="dock"');
   expect(html).toContain('aria-controls="map"');
+  expect(html.indexOf('<nav id="workTabs"')).toBeLessThan(html.indexOf('id="studio"'));
+  expect(html).toContain('data-work="Factory" aria-controls="map"');
+  expect(html).not.toMatch(/id="open(Map|Tools)"/);
+  expect(html.indexOf('id="plotControls"')).toBeLessThan(html.indexOf('id="plotBadge"'));
+  expect(script).not.toContain('countGlass');
   expect(script).not.toContain('panels[current]?.reset()');
 });
 

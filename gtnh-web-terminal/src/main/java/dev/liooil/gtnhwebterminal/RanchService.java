@@ -43,6 +43,10 @@ final class RanchService {
 
     static void stop() {
         for (RanchStore store : stores.values()) save(store);
+        discard();
+    }
+
+    static void discard() {
         stores.clear();
         errors.clear();
     }
@@ -64,45 +68,6 @@ final class RanchService {
             ranch.tick(random);
             if (ranch.ticks % 1200 == 0) save(store);
         });
-    }
-
-    // Only inspect the owner's existing model. Never open a store, tick or load chunks here.
-    static JsonObject summary(WorldServer world, UUID user) {
-        JsonObject info = new JsonObject();
-        RanchStore store = stores.get(user);
-        if (errors.contains(user) || (store != null && store.blocked)) {
-            info.addProperty("unavailable", true);
-            return info;
-        }
-        if (store == null || store.data == null) return info;
-        Ranch a = store.data;
-        boolean running = a.claim.equals(PlotClaims.runningId(world,user,a.cx,a.cz))
-            && SnapshotCollector.loadedChunk(world, a.cx, a.cz) != null;
-        info.addProperty("running", running);
-        if (!running) return info;
-        info.addProperty("pen", a.pen);
-        info.addProperty("stock", a.stock());
-        info.addProperty("fed", a.fed());
-        info.addProperty("tracking", a.target != 0);
-        info.addProperty("trail", a.expedition.current != null);
-        Garden g = a.garden;
-        info.addProperty("light", g.light);
-        info.addProperty("water", g.water);
-        info.addProperty("survey", g.trip != null);
-        int beds = 0, planted = 0, ripe = 0, dry = 0;
-        for (Garden.Bed b : g.beds) {
-            if (b == null) continue;
-            beds++;
-            if (b.crop == null) continue;
-            planted++;
-            if (b.growth >= b.crop.seconds) ripe++;
-            else if (b.moisture == 0) dry++;
-        }
-        info.addProperty("beds", beds);
-        info.addProperty("planted", planted);
-        info.addProperty("ripe", ripe);
-        info.addProperty("dry", dry);
-        return info;
     }
 
     static boolean tracking(WorldServer w, UUID user) {

@@ -56,8 +56,9 @@ let stage = 'login';
     await page.mouse.down();
     try {
       await face.locator('.mining-cracks').waitFor();
-      await page.waitForFunction(n => document.querySelector('.mining-status').textContent.includes(`入包 ${n} 件`),
-        amount, { timeout: 90000 });
+      await page.waitForFunction(({item, amount}) => state.inventory.slots.reduce(
+        (total, slot) => total + (slot.item === item ? slot.count : 0), 0) >= amount,
+        {item: 'minecraft:' + resource, amount}, { timeout: 90000 });
     } finally {
       await page.mouse.up();
     }
@@ -90,7 +91,6 @@ let stage = 'login';
 
     stage = 'claim';
     await $('#plotClaim').click();
-    await $('.mining-target').first().waitFor();
     await page.waitForFunction(() => state.snapshot.claimed && state.snapshot.platforms.length === 1);
     const { cx, cz, floor, roof, torches } = await page.evaluate(() => state.snapshot.platforms[0]);
     assert.equal(floor, 'grass');
@@ -98,8 +98,12 @@ let stage = 'login';
     assert.deepEqual(await bag(), {});
     console.log('claimed', { cx, cz, floor, roof, torches: torches?.length }, 'empty backpack');
     await page.setViewportSize(mobile);
+    await tab('Mining');
+    await $('[data-resource=gravel] .mining-target:enabled').waitFor();
     await layout('mining');
     await gather('gravel', 6);
+    if (await $('.mine-new:enabled').count()) await $('.mine-new').click();
+    await $('[data-resource=log] .mining-target:enabled').waitFor();
     await gather('log', 2);
 
     stage = 'craft';
@@ -116,7 +120,7 @@ let stage = 'login';
     await layout('building');
     await page.setViewportSize(desktop);
     await $('.bld-map').click();
-    await $('.bld-stop').waitFor();
+    await $('#rotate3d').waitFor();
     const canvas = $('#factory3d-canvas');
     await canvas.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => {
@@ -132,6 +136,7 @@ let stage = 'login';
     // Pick near the centre but away from the central torch. Reuse the same pixel to remove.
     const position = { x: Math.floor(width / 2) + 43, y: Math.floor(height / 2) + 7 };
     await canvas.click({ position });
+    await $('#review3d').click();
     await $('.bld-submit:enabled').waitFor();
     const x = cx * 16 + Number(await $('.bld-x').inputValue());
     const z = cz * 16 + Number(await $('.bld-z').inputValue());
@@ -143,7 +148,9 @@ let stage = 'login';
       stage = remove ? 'remove' : 'place';
       if (remove) {
         await $('.bld-mode').selectOption('remove');
+        await tab('Factory');
         await canvas.click({ position });
+        await $('#review3d').click();
       }
       await $('.bld-submit:enabled').waitFor();
       assert.equal(cx * 16 + Number(await $('.bld-x').inputValue()), x);

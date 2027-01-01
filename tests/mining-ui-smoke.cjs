@@ -25,19 +25,29 @@ async function smoke(browser,width){
   await page.goto('http://offline.invalid/');
   await page.evaluate(()=>{
     window.AudioContext=undefined;
-    const player={uuid:'offline'},slots=[{item:'minecraft:iron_pickaxe',index:0,stamp:'test',count:1}];
-    let current=null,id=0;
+    const player={uuid:'offline'},slots=[{item:'minecraft:iron_pickaxe',index:0,stamp:'test',count:1,
+      label:'铁镐',durability:{remaining:13,max:20}}];
+    const ores=[['Coal','煤',26],['Lignite','褐煤',5],['Tin','锡',1],['Copper','铜',2],['Nickel','镍',2]];
+    let current=null,id=0,face;
     window.calls=[];
     const action=async p=>{
       calls.push(p);
       switch(p.type){
         case 'mine.list':return {latest:current?1:0,records:current?[current]:[]};
         case 'mine.explore':return current={number:1,revision:0,depth:0,down:'石头',biome:'普通森林',
-          surface:{'log:0':2,'log:2':1,reeds:3,clay:5},exposed:1,outcrops:[{key:'out:Iron',label:'铁',count:1}],along:{}};
+          surface:{'log:0':2,'log:2':1,reeds:3,clay:5},exposed:36,
+          outcrops:ores.map(([key,label,count])=>({key:'out:~'+key,label:'贫瘠'+label,count})),along:{}};
         case 'mine.remove':current=null;return {removed:true};
         case 'mine.stop':return {active:false};
-        case 'mine.start':id++;break;
+        case 'mine.start':id++;face=p.face;break;
         case 'mine.heartbeat':
+          if(face.startsWith('out:')){
+            const ore=current.outcrops.find(o=>o.key===face);
+            ore.count--;current.revision++;current.exposed--;
+            current.outcrops=current.outcrops.filter(o=>o.count);
+            return {id:String(id),active:!!ore.count,done:!ore.count,resource:'dig',progress:0,
+              progressMax:12,completed:p.seq,collected:p.seq,last:ore.label+' ×1',region:current};
+          }
           if(p.seq===1) current={...current,depth:1,revision:current.revision+1,down:'铁',along:{1:'贫瘠铜'}};
           break;
         default:throw Error(p.type);
@@ -49,6 +59,12 @@ async function smoke(browser,width){
       sync:async()=>{},locked:()=>false,action}).render();
   });
   await page.locator('.mine-new').click();
+  const cards=page.locator('.mining-grid [data-face]');
+  await cards.first().waitFor();
+  assert.deepEqual(await cards.locator('strong').allTextContents(),['贫瘠煤','贫瘠褐煤','贫瘠锡','贫瘠铜','贫瘠镍']);
+  assert.deepEqual(await cards.locator('.mine-stock').allTextContents(),[26,5,1,2,2].map(n=>'可采 '+n));
+  assert.equal(await page.locator('[aria-label="选择地表露头"]').count(),0);
+  assert.doesNotMatch(await page.locator('.mine-info').textContent(),/裸露|贫瘠/);
   assert.equal(await page.locator('.mining-surface img:first-child').evaluateAll(images =>
     images.every(img => img.src.startsWith('data:image/png') && img.naturalWidth === 16)), true);
   await page.locator('.mine-zone .mining-tool').selectOption('0');
@@ -75,9 +91,36 @@ async function smoke(browser,width){
   assert.deepEqual(result.faces,['down','along']);
   assert.equal(result.actions.filter(t=>t==='mine.stop').length,2);
   assert.equal(result.overflow,0);
+  const coal=cards.first(), block=coal.locator('button'), pick=coal.locator('select');
+  assert.ok(await block.isDisabled());
+  assert.match(await pick.textContent(),/需选择镐.*铁镐.*13\/20/);
+  await pick.selectOption('0');
+  await block.scrollIntoViewIfNeeded();
+  const pos=await block.boundingBox();
+  const point={x:pos.x+pos.width/2,y:pos.y+pos.height/2};
+  if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+  else {await page.mouse.move(point.x,point.y);await page.mouse.down();}
+  await coal.locator('.mine-stock').filter({hasText:'可采 25'}).waitFor();
+  if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  else await page.mouse.up();
+  assert.equal(await pick.inputValue(),'0');
+  assert.match(await page.locator('.mining-status').textContent(),/贫瘠煤 ×1/);
+  const tin=cards.nth(2);
+  await tin.locator('select').selectOption('0');
+  await tin.locator('button').focus();
+  await page.keyboard.down('Enter');
+  await tin.locator('.mine-stock').filter({hasText:'已采完'}).waitFor();
+  await page.keyboard.up('Enter');
+  assert.ok(await tin.locator('button').isDisabled());
+  assert.ok(await tin.locator('select').isDisabled());
+  const starts=await page.evaluate(()=>calls.filter(p=>p.face?.startsWith('out:')));
+  assert.deepEqual(starts.map(s=>s.face),['out:~Coal','out:~Tin']);
+  assert.ok(starts.every(s=>s.resource==='dig'&&s.toolSlot===0&&s.toolStamp==='test'&&s.seq===0));
+  assert.equal(starts[1].revision,starts[0].revision+1);
   page.once('dialog',d=>d.accept());
   await page.locator('.mine-remove').click();
   await page.locator('.mine-zone').waitFor({state:'hidden'});
+  assert.equal(await cards.count(),0);
   assert.deepEqual(errors,[]);
   await page.close();
 }

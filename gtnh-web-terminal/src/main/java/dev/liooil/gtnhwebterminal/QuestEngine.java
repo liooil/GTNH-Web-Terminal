@@ -59,6 +59,7 @@ final class QuestEngine {
         handle = PlayerInventoryAccess.open(server, user, name);
         if (!handle.exists) throw conflict("请先在网页建立背包");
         if (PlayerInventoryAccess.questPending(handle)) throw conflict("有未确认的任务交易，请核对存档");
+        PlayerInventoryAccess.checkHostReceipt(server, handle);
     }
 
     static void clear() {

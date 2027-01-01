@@ -170,17 +170,28 @@ async function craft(item, minimum = 1) {
   const recipe = page.items.find(s => matches(s, item) &&
     (item.includes('@') || item.startsWith('tconstruct:') || !s.meta));
   assert(recipe, `No registered starter recipe: ${item}`);
-  const args = { key: recipe.key, count: need };
-  log('planning', args.key, need);
+  // This fixture targets inventory totals. Convert the deficit to whole recipe runs.
+  let limit = 64;
+  const args = { key: recipe.key, count: Math.min(limit, Math.ceil(need / recipe.count)) };
+  log('planning', args.key, need, 'items');
   for (let attempt = 0; attempt < 8; attempt++) {
     const plan = await act('craft.plan', args);
+    assert.equal(plan.runs, args.count);
+    assert.equal(plan.output.count, plan.runs * plan.perRun);
+    // The feasible row may yield a different amount from the catalog sample.
+    const runs = Math.min(limit, Math.ceil(need / plan.perRun));
+    if (runs !== args.count) {
+      args.count = runs;
+      continue;
+    }
     if (item === dust) {
       assert(!plan.steps.some(step => step.inputs.some(s => s && matches(s, glass))),
         "Starter dust would consume finished roof glass");
     }
     if ((item === dust || item === clayDust) && !plan.ready && args.count > 1) {
       // A worn mortar can fail part-way through the batch. Use up its last charges first.
-      args.count = Math.floor(args.count / 2);
+      limit = Math.floor(args.count / 2);
+      args.count = limit;
       continue;
     }
     if (plan.ready) {
@@ -190,7 +201,9 @@ async function craft(item, minimum = 1) {
       const reservedGlass = item === dust ? count(await bag(), glass) : 0;
       const r = await act('craft.execute', {...args,planStamp:plan.planStamp});
       if (item === dust) assert.equal(count(await bag(), glass), reservedGlass, "Lost finished glass");
-      assert(r.executed && r.ready && matches(r.output, item) && r.output.count >= args.count);
+      assert(r.executed && r.ready && matches(r.output, item));
+      assert.equal(r.runs, args.count);
+      assert.equal(r.output.count, plan.output.count);
       assert.equal(count(await bag(), item), before + r.output.count, `Not delivered: ${item}`);
       log('crafted', item, r.output.count, 'via', [...new Set(r.steps.map(s => s.station))].join(', '));
       return;

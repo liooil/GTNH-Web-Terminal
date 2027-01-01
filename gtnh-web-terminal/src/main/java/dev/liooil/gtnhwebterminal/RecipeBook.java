@@ -53,6 +53,23 @@ final class RecipeBook {
         index = null;
     }
 
+    // Called once on the logical server thread after translations load, before HTTP accepts actions.
+    // Only prepare shared metadata. Availability, inventories and plan stamps remain request-local.
+    static void warmUp() {
+        long start = System.nanoTime();
+        CraftCenter.Catalog catalog = crafting();
+        long indexed = System.nanoTime();
+        catalog.initialize();
+        long initialized = System.nanoTime();
+        catalog.prepareOrder();
+        long ordered = System.nanoTime();
+        catalog.prepareLabels();
+        long ready = System.nanoTime();
+        GtnhWebTerminal.LOG.info("Craft catalog warm-up: {} recipes, {} keys in {} ms (index {}, stations {}, sort {}, labels {} ms)",
+            index.size, catalog.entries.size(), (ready - start) / 1_000_000L, (indexed - start) / 1_000_000L,
+            (initialized - indexed) / 1_000_000L, (ordered - initialized) / 1_000_000L, (ready - ordered) / 1_000_000L);
+    }
+
     static void preload() {
         if (index != null) return;
         long start = System.nanoTime();

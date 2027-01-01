@@ -263,6 +263,7 @@ public class FirstChapterCheck {
         QuestEvents facts=QuestEvents.begin();
         try {
             var plan=center.plan(key,n,true);
+            assert plan.get("runs").getAsInt()==n && plan.getAsJsonObject("output").get("count").getAsInt()==n*plan.get("perRun").getAsInt();
             assert plan.get("ready").getAsBoolean():plan;
         } catch(Exception ex){throw new AssertionError(key+" x"+n,ex);}
         finally { QuestEvents.end(); }
@@ -440,7 +441,7 @@ public class FirstChapterCheck {
         assert !QuestEngine.quest(id(470)).isUnlocked(user)&&lockedKnife.getUsersProgress(user)[0]==1;
         makeItem("etfuturum:white_bed",1);done(13);done(14);
         stash("log","stick","planks","dirt","flint",GT);
-        makeItem("planks",16);
+        makeItem("planks",8);
         grow(Garden.Crop.POTATO,1,2);
         bake("potato");makeItem("gregtech:gt.metaitem.02@32200",1);
         assert !QuestEngine.quest(id(442)).isComplete(user);
@@ -453,7 +454,7 @@ public class FirstChapterCheck {
         gather("clay_ball",4);
         makeItem(BUCKET+"Unfired",1);bake(BUCKET+"Unfired");
         var b=bag();spend(b,BUCKET+"Fired",1);b.add(stack(BUCKET+"Water",1));b.commit();work+=24;
-        makeItem(HC+"freshwaterItem",2);assert count(BUCKET+"Fired")==1;
+        makeItem(HC+"freshwaterItem",1);assert count(BUCKET+"Fired")==1;
         bake(HC+"freshwaterItem");makeItem(HC+"teaItem",1);bake(HC+"grapeItem");done(471);
         stash("log","stick","planks","dirt","flint",GT);
         var colors=List.of(Garden.Crop.RASPBERRY,Garden.Crop.BLUE,Garden.Crop.BLACK,Garden.Crop.MALO);
@@ -463,7 +464,7 @@ public class FirstChapterCheck {
             if(c.meta<2)for(int i=0;i<4;i++)survey(c);
         }
         done(469);
-        makeItem("bowl",2);makeItem("Natura:berryMedley",2);done(470);
+        makeItem("bowl",2);makeItem("Natura:berryMedley",1);done(470);
         survey(Garden.Crop.SNOW);
         makeItem(HC+"blueberrysmoothieItem",4);done(1856);
         assert count("snowball")==0&&count("Natura:berry@1")==0;
@@ -561,23 +562,23 @@ public class FirstChapterCheck {
         makeItem("crafting_table",1);done(1204);place("crafting_table");
         check(4);
         gather("log",64);gather("gravel",60);
-        makeItem("planks",44);makeItem("stick",12);
+        makeItem("planks",22);makeItem("stick",3);
         for(String kind:List.of("pickaxe","shovel","axe","hoe"))makeItem("wooden_"+kind,1);
         done(5);makeItem("chest",1);done(3);place("chest");
         int sticks=count("stick");assert sticks>0&&sticks<8:sticks;
         manual(6,"submit",0);assert count("stick")==0&&!QuestEngine.quest(id(6)).isComplete(user);
-        makeItem("stick",12);manual(6,"submit",0);done(6);assert count("stick")==sticks+4;
+        makeItem("stick",3);manual(6,"submit",0);done(6);assert count("stick")==sticks+4;
         checkClaimLogs();
         gather("cobblestone",64);done(8);assert count("wooden_pickaxe")==0;
         makeItem("furnace",1);done(9);place("furnace");
-        makeItem("oak_stairs",8);makeItem("stone_stairs",8);done(1849);
+        makeItem("oak_stairs",2);makeItem("stone_stairs",2);done(1849);
         hunt(Ranch.Species.PIG,1);
         var pig=(TaskHunt)QuestEngine.quest(id(10)).getTasks().getValue(0);
         assert pig.getUsersProgress(user)==0;
         makeItem("wooden_sword",1);done(11);
         assert pig.getUsersProgress(user)==0;
         makeItem("battlegear2:shield.wood",1);done(446);
-        makeItem("planks",16);
+        makeItem("planks",8);
         makeItem("chest",4);
         for(int i=0;i<4;i++)place("chest");
         assert boxes==5;

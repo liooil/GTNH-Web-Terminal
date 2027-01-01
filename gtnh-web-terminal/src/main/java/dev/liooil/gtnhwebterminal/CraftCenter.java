@@ -33,6 +33,7 @@ import net.minecraftforge.oredict.OreDictionary;
 /** Server-thread station catalogue. The client selects an indexed result, never a recipe, cost or stack. */
 final class CraftCenter {
     private static final int ANY = OreDictionary.WILDCARD_VALUE;
+    private static final int MAX_RUNS = 64;
     private static final int MAX_STEPS = 384;
     private static final List<String> SUGGESTED = Arrays.asList(
         "minecraft:crafting_table", "minecraft:flint", "minecraft:planks", "minecraft:stick",
@@ -87,8 +88,8 @@ final class CraftCenter {
     }
 
 
-    private static String foundry(ItemStack s) {
-        switch (key(s)) {
+    private static String foundry(String key) {
+        switch (key) {
             case "tconstruct:craftedsoil@1": return "砂浆";
             case "dreamcraft:unfiredsearedbrick@0": return "未烧制的焦黑砖坯";
             case "tconstruct:smeltery@0": return "冶炼炉控制器";
@@ -103,8 +104,8 @@ final class CraftCenter {
         }
     }
 
-    private static String alias(ItemStack s) {
-        if (tool(s) && !key(s).contains("~")) {
+    private static String alias(ItemStack s, String key) {
+        if (tool(s) && !key.contains("~")) {
             switch (meta(s)) {
                 case 34: return "燧石小刀";
                 case 24: return "燧石研钵";
@@ -125,14 +126,18 @@ final class CraftCenter {
             case "iguanatweakstconstruct:claybucketwater": return "陶制水桶";
             case "tconstruct:materials": return meta(s) == 2 ? "焦黑砖（烧焦砖）" : null;
             case "gregtech:gt.metaitem.01": return powder(s);
-            default: return foundry(s);
+            default: return foundry(key);
         }
     }
 
     static JsonObject item(ItemStack s, int count) {
+        return item(s, count, key(s));
+    }
+
+    private static JsonObject item(ItemStack s, int count, String key) {
         JsonObject j = RecipeBook.item(s, count);
-        j.addProperty("key", key(s));
-        String label = alias(s);
+        j.addProperty("key", key);
+        String label = alias(s, key);
         if (label != null) j.addProperty("label", label);
         return j;
     }
@@ -140,6 +145,7 @@ final class CraftCenter {
     static final class Catalog {
         final Map<String, List<Pattern>> entries = new LinkedHashMap<>();
         boolean initialized;
+        private boolean reportedSearch;
 
         private final Map<Item,List<Pattern>> byItem = new java.util.IdentityHashMap<>();
         private final List<String> sortedKeys = new ArrayList<>();
@@ -223,18 +229,43 @@ final class CraftCenter {
             TinkerCraft.register(this);
         }
 
-        JsonObject search(String query, int offset) {
-            if (sortedKeys.size()!=entries.size()) {
-                sortedKeys.clear();
-                sortedKeys.addAll(entries.keySet());
-                sortedKeys.sort(Comparator.comparingInt((String k)-> {
-                    ItemStack sample=entries.get(k).get(0).out;
-                    int rank=SUGGESTED.indexOf(id(sample));
-                    if (tool(sample) && !k.contains("~")) return 10;
-                    if (powder(sample)!=null || foundry(sample)!=null) return 40;
-                    return rank<0 || meta(sample)>0?100:rank;
-                }).thenComparing(k->k));
+        private static int priority(String key, ItemStack sample) {
+            if (tool(sample) && !key.contains("~")) return 10;
+            if (powder(sample) != null || foundry(key) != null) return 40;
+            int rank = SUGGESTED.indexOf(id(sample));
+            return rank < 0 || meta(sample) > 0 ? 100 : rank;
+        }
+
+        void prepareOrder() {
+            if (sortedKeys.size() == entries.size()) return;
+            // Rank once per registered key. Rebuilding a tagged key inside the comparator
+            // repeatedly copies, serializes and hashes the same stack throughout the sort.
+            Map<Integer, List<String>> groups = new java.util.TreeMap<>();
+            entries.forEach((key, patterns) -> groups
+                .computeIfAbsent(priority(key, patterns.get(0).out), ignored -> new ArrayList<>()).add(key));
+            sortedKeys.clear();
+            for (List<String> keys : groups.values()) {
+                keys.sort(null);
+                sortedKeys.addAll(keys);
             }
+        }
+
+        private String label(String key, ItemStack sample) {
+            return labels.computeIfAbsent(key, ignored -> {
+                try {
+                    String text = alias(sample, key);
+                    if (text == null) text = GtnhI18n.item(sample.copy());
+                    return text == null ? "" : text.toLowerCase(Locale.ROOT);
+                } catch (RuntimeException | LinkageError unsupported) { return ""; }
+            });
+        }
+
+        void prepareLabels() {
+            entries.forEach((key, patterns) -> label(key, patterns.get(0).out));
+        }
+
+        JsonObject search(String query, int offset) {
+            prepareOrder();
             java.util.BitSet live = liveRows();
             int matched=0;
             JsonArray page=new JsonArray();
@@ -242,18 +273,11 @@ final class CraftCenter {
                 ItemStack stack=null;
                 for (Pattern p : entries.get(k)) if (p.available(live)) { stack=p.out; break; }
                 if (stack==null) continue;
-                final ItemStack sample=stack;
                 if (!query.isEmpty() && !k.toLowerCase(Locale.ROOT).contains(query)
-                    && !labels.computeIfAbsent(k,ignored -> {
-                        try {
-                            String text=alias(sample);
-                            if(text==null)text=GtnhI18n.item(sample.copy());
-                            return text==null?"":text.toLowerCase(Locale.ROOT);
-                        } catch(RuntimeException | LinkageError unsupported) { return ""; }
-                    }).contains(query)) continue;
+                    && !label(k, stack).contains(query)) continue;
                 if(matched++<offset)continue;
                 if(page.size()==24)break;
-                page.add(item(stack,stack.stackSize));
+                page.add(item(stack,stack.stackSize,k));
             }
             JsonObject result = new JsonObject();
             result.add("items", page);
@@ -515,7 +539,7 @@ final class CraftCenter {
     private ItemStack ingredient(Object cell, int depth) throws ActionProblem {
         ItemStack unit = stock.take(cell);
         if (unit != null) return unit;
-        if (depth <= 10 && budget>0 && craft(sources(cell), depth) != null) {
+        if (depth <= 10 && budget > 0 && craft(sources(cell), depth, 1) != null) {
             unit = stock.take(cell);
             if (unit != null) return unit;
         }
@@ -530,8 +554,32 @@ final class CraftCenter {
         return missing;
     }
 
-    // Prefer a complete branch; otherwise keep one coherent estimate, not the sum of incompatible alternatives.
-    private ItemStack craft(List<Pattern> candidates, int depth) throws ActionProblem {
+    private ItemStack runOnce(Pattern p, int depth) throws ReflectiveOperationException, ActionProblem {
+        if (budget <= 0) throw new ActionProblem(409, "计划过大，请减少合成次数");
+        budget--;
+        int missing = stock.missing.size();
+        ItemStack[] inputs = new ItemStack[p.cells.length];
+        for (int i = 0; i < inputs.length; i++) {
+            if (p.cells[i] != null) inputs[i] = ingredient(p.cells[i], depth + 1);
+        }
+        if (stock.steps.size() >= MAX_STEPS) throw new ActionProblem(409, "计划过大，请减少合成次数");
+        List<ItemStack> returns = new ArrayList<>();
+        boolean estimate = stock.missing.size() > missing;
+        if (estimate) p.estimateReturns(inputs, returns);
+        ItemStack out = estimate ? p.out.copy() : p.apply(inputs, world, returns);
+        if (out == null || out.getItem() != p.out.getItem() || meta(out) != meta(p.out)
+            || (p.recipe != null && !ItemStack.areItemStackTagsEqual(out, p.out))
+            || out.stackSize != p.out.stackSize || out.stackSize <= 0 || out.stackSize > 64) return null;
+        for (ItemStack back : returns) stock.put(back);
+        stock.put(out);
+        stock.needsBench |= p.bench;
+        stock.steps.add(new Step(p, depth, inputs, out, returns));
+        return out;
+    }
+
+    // Try a whole batch per row, in stable rank/registration order. A rejected row spends
+    // search budget but contributes no partial outputs, steps or shortages to the next one.
+    private ItemStack craft(List<Pattern> candidates, int depth, int runs) throws ActionProblem {
         Stock before = stock, best = null;
         ItemStack result = null;
         ActionProblem failure = null;
@@ -543,30 +591,20 @@ final class CraftCenter {
             String key = key(p.out);
             if (!path.add(key)) continue;
             tried++;
-            budget--;
             stock = new Stock(before);
             try {
-                ItemStack[] inputs = new ItemStack[p.cells.length];
-                for (int i = 0; i < inputs.length; i++) {
-                    if (p.cells[i] != null) inputs[i] = ingredient(p.cells[i], depth + 1);
+                ItemStack out = null;
+                for (int run = 0; run < runs; run++) {
+                    out = runOnce(p, depth);
+                    if (out == null) break;
                 }
-                if (stock.steps.size() >= MAX_STEPS) throw new ActionProblem(409, "计划过大，请分批合成");
-                List<ItemStack> returns = new ArrayList<>();
-                boolean estimate = stock.missing.size() > before.missing.size();
-                if (estimate) p.estimateReturns(inputs, returns);
-                ItemStack out = estimate ? p.out.copy() : p.apply(inputs, world, returns);
-                if (out == null || out.getItem() != p.out.getItem() || meta(out) != meta(p.out)
-                    || (p.recipe != null && (!ItemStack.areItemStackTagsEqual(out, p.out) || out.stackSize != p.out.stackSize))
-                    || out.stackSize <= 0 || out.stackSize > 64) continue;
-                for (ItemStack back : returns) stock.put(back);
-                stock.put(out);
-                stock.needsBench |= p.bench;
-                stock.steps.add(new Step(p, depth, inputs, out, returns));
-                if (best == null || score(stock) < score(best)) {
+                if (out == null) continue;
+                boolean complete = stock.missing.size() == before.missing.size() && (bench || !stock.needsBench);
+                if (complete || best == null || score(stock) < score(best)) {
                     best = stock;
                     result = out;
                 }
-                if (!estimate && (bench || !stock.needsBench)) break;
+                if (complete) break;
             } catch (ActionProblem e) {
                 failure = e;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
@@ -588,20 +626,20 @@ final class CraftCenter {
     }
 
     JsonObject plan(String key, int count, boolean execute) throws ActionProblem {
+        if (count < 1 || count > MAX_RUNS) throw new ActionProblem(400, "合成次数须为 1 至 64 的整数");
         List<Pattern> roots = catalog.entries.get(key);
         if (roots == null) throw new ActionProblem(404, "没有可执行的注册配方");
         live = catalog.liveRows();
         if (roots.stream().noneMatch(p -> p.available(live)))
             throw new ActionProblem(409, "注册配方已变化，请刷新");
-        int made = 0;
-        ItemStack out = null;
-        while (made < count) {
-            out = craft(new ArrayList<>(roots), 0);
-            if (out == null) throw new ActionProblem(409, budget <= 0 ? "计划过大，请分批合成" : "原生配方不匹配");
-            made += out.stackSize;
-        }
+        ItemStack out = craft(new ArrayList<>(roots), 0, count);
+        if (budget <= 0 && (out == null || !stock.missing.isEmpty()))
+            throw new ActionProblem(409, "计划过大，请减少合成次数");
+        if (out == null) throw new ActionProblem(409, "原生配方不匹配");
         JsonObject j = new JsonObject();
-        j.add("output", item(out, made));
+        j.addProperty("runs", count);
+        j.addProperty("perRun", out.stackSize);
+        j.add("output", item(out, count * out.stackSize));
         Map<String, Integer> amounts = new LinkedHashMap<>();
         Map<String, ItemStack> samples = new LinkedHashMap<>();
         for (ItemStack s : stock.missing) {
@@ -682,10 +720,11 @@ final class CraftCenter {
             int v = e.getAsInt();
             if (v >= min && v <= max) return v;
         }
-        throw new ActionProblem(400, "Invalid " + field);
+        throw new ActionProblem(400, "count".equals(field) ? "合成次数须为 1 至 64 的整数" : "Invalid " + field);
     }
 
     static JsonObject run(MinecraftServer server, JsonObject request, UUID uuid, String name) throws ActionProblem {
+        long start = System.nanoTime();
         String type = string(request, "type", 24);
         WorldServer world = server.worldServers[0];
         boolean bench = PlotClaims.hasBench(world, uuid);
@@ -697,9 +736,14 @@ final class CraftCenter {
         } else if ("craft.search".equals(type)) {
             String q = request.has("query") ? string(request, "query", 64).trim().toLowerCase(Locale.ROOT) : "";
             result = book.search(q, request.has("offset") ? number(request, "offset", 0, 999999) : 0);
+            if (!book.reportedSearch) {
+                book.reportedSearch = true;
+                GtnhWebTerminal.LOG.info("First craft.search on server thread: {} ms ({} items)",
+                    (System.nanoTime() - start) / 1_000_000L, result.getAsJsonArray("items").size());
+            }
         } else if ("craft.plan".equals(type) || "craft.execute".equals(type)) {
             String key = string(request, "key", 160);
-            int count = number(request, "count", 1, 64);
+            int count = number(request, "count", 1, MAX_RUNS);
             BackpackTxn txn = BackpackTxn.open(server, uuid, name);
             CraftCenter center = new CraftCenter(book, world, bench, txn);
             boolean execute = "craft.execute".equals(type);
